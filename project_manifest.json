@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "project_meta": {
+    "id": "kintai-refactored",
+    "name": "KINTAI SaaS Refactored",
+    "tech_stack": [
+      "Java 21",
+      "Spring Boot 3.4.3",
+      "MyBatis 3.0.4",
+      "Gradle"
+    ]
+  },
+  "build_and_test": {
+    "check": {
+      "executable": "./gradlew",
+      "arguments": [
+        "check"
+      ]
+    },
+    "test": {
+      "executable": "./gradlew",
+      "arguments": [
+        "test"
+      ]
+    },
+    "compile": {
+      "executable": "./gradlew",
+      "arguments": [
+        "compileJava"
+      ]
+    }
+  },
+  "risk_routing": {
+    "high_risk_patterns": [
+      "*Service.java",
+      "*Calculator.java",
+      "*Mapper.xml",
+      "*.sql",
+      "*Security*.java",
+      "application*.yml",
+      "application*.yaml",
+      "application*.properties"
+    ],
+    "random_spot_check_ratio": 0.1
+  },
+  "domain_rules": [
+    {
+      "id": "labor-law-37",
+      "prompt_path": "tools/prompts/audit_labor_law_37.md",
+      "target_patterns": [
+        "*Calculator.java",
+        "*Payroll*Service.java",
+        "*Labor*Service.java"
+      ]
+    },
+    {
+      "id": "concurrency-lock",
+      "prompt_path": "tools/prompts/audit_concurrency_lock.md",
+      "target_patterns": [
+        "*Service.java",
+        "*Mapper.xml",
+        "*.sql"
+      ]
+    },
+    {
+      "id": "idor-security",
+      "prompt_path": "tools/prompts/audit_idor_security.md",
+      "target_patterns": [
+        "*Security*.java",
+        "*Controller.java",
+        "*Service.java",
+        "*Mapper.xml"
+      ]
+    }
+  ],
+  "sanitization": {
+    "forbidden_patterns": [
+      "(?i)\\bklad\\x33\\b",
+      "(?i)(?<![A-Za-z0-9])[A-Z]:[\\\\/]",
+      "(?<![A-Za-z0-9/])/(?:Users|home|private|Volumes|mnt|opt|var|tmp)/[^\\s\"'<>]+",
+      "(?<![\\d.])100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){2}(?![\\d.])"
+    ],
+    "exclude_paths": [
+      "scratch/*",
+      "audit/runs/*",
+      ".gradle/*",
+      "build/*"
+    ]
+  },
+  "governance": {
+    "zero_korean_scan": true,
+    "finding_queue_path": "scratch/pending_findings.json",
+    "audit_log_path": "docs/daily_audit_temp.log",
+    "evidence_path": "audit/runs",
+    "timeout_seconds": 600,
+    "max_input_bytes": 100000,
+    "proof_tests": []
+  },
+  "ai_endpoints": {
+    "qwen": {
+      "url": "http://127.0.0.1:11434/api/chat",
+      "model": "qwen3.8:27b"
+    },
+    "claude": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "model": "claude-sonnet-5-5"
+    },
+    "codex": {
+      "executable": "codex",
+      "model": "gpt-6.2-astra"
+    }
+  }
+}

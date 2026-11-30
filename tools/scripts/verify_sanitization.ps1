@@ -1,101 +1,288 @@
 <#
 .SYNOPSIS
-    KINTAI Environment Sanitization Gate (verify_sanitization.ps1)
+    Deterministic Enterprise Sanitization and Zero-Leak Hard Gate
 .DESCRIPTION
-    Strictly verifies that no local absolute user paths, usernames, or private Tailscale IPs
-    are leaked into tracked files or staged git diffs.
-    Fails closed with exit code 1 upon detection.
+    Strictly verifies that no local absolute user paths, private Tailscale CGNAT IPs,
+    or forbidden private environment identifiers are present in version control.
+    Supports both Full repository inspection and Staged index inspection.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $false)]
-    [string]$TargetDir = "",
+    [ValidateSet('Staged', 'Full')]
+    [string]$Mode = 'Full',
 
     [Parameter(Mandatory = $false)]
-    [switch]$StagedOnly
+    [switch]$StagedOnly,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateNotNullOrEmpty()]
+    [string]$TargetDir
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$OutputEncoding = [System.Text.Encoding]::UTF8
-
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
-if (-not (Test-Path $projectRoot)) { $projectRoot = (Get-Location).Path }
-
-Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host " [SANITIZATION GATE] Checking for Private Environment Leaks" -ForegroundColor Cyan
-Write-Host "==========================================================" -ForegroundColor Cyan
-
-# Forbidden patterns: Username, Windows Users path, Tailscale private IP range
-$forbiddenPatterns = @(
-    @{ Name = "Local username"; Pattern = "kla" + "d3" },
-    @{ Name = "Hardcoded Windows Users path"; Pattern = "C:\\\\Users\\\\" },
-    @{ Name = "Private Tailscale IP range"; Pattern = '100\.111\.\d{1,3}\.\d{1,3}' }
-)
-
-$violations = [System.Collections.Generic.List[string]]::new()
-$dailyLogFile = Join-Path $projectRoot "docs\daily_audit_temp.log"
-
-function Append-AuditLog([string]$entry) {
-    try {
-        $timestamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
-        $line = "[$timestamp | $entry]"
-        [System.IO.File]::AppendAllText($dailyLogFile, "$line`n", [System.Text.Encoding]::UTF8)
-    } catch { }
-}
 
 if ($StagedOnly) {
-    Write-Host ">>> Scanning git staged changes..." -ForegroundColor Yellow
-    $stagedDiff = git diff --cached --unified=0 --no-color 2>&1
-    foreach ($line in ($stagedDiff -split "`r?`n")) {
-        if ($line -match '^\+[^+]') {
-            foreach ($p in $forbiddenPatterns) {
-                if ($line -match $p.Pattern) {
-                    $violations.Add("[STAGED DIFF] [$($p.Name)] $line")
-                }
-            }
+    $Mode = 'Staged'
+}
+
+$utf8 = [System.Text.UTF8Encoding]::new($false, $true)
+$excludedDirectories = @('.git', '.gradle', 'build', 'scratch')
+$binaryExtensions = @(
+    '.exe', '.dll', '.jar', '.png', '.jpg', '.jpeg',
+    '.gif', '.zip', '.tar', '.gz', '.class', '.pyc'
+)
+$rules = [ordered]@{
+    WindowsProfile = '(?i)[A-Za-z]:[\\/]+Users[\\/]+'
+    UnixProfile    = '(?i)(?:^|[\s"''=:(])/(?:Users|home)/[^\s"''<>]+'
+    CgnatAddress   = '(?<!\d)100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?!\d)'
+    MagicDns       = '(?i)\b[a-z0-9-]+\.ts\.net\b'
+    LocalUsername  = '(?i)\bklad\x33\b'
+    KoreanText     = '[\uAC00-\uD7A3]'
+}
+$script:violations = 0
+$script:fileNumber = 0
+
+function Test-ScannableFile([string]$relPath) {
+    $normalized = $relPath.Replace('\', '/')
+    $parts = $normalized.Split('/')
+    for ($i = 0; $i -lt $parts.Length - 1; $i++) {
+        if ($excludedDirectories -contains $parts[$i]) {
+            return $false
         }
     }
-} else {
-    Write-Host ">>> Scanning repository tracked files..." -ForegroundColor Yellow
-    $scanExtensions = @("*.java", "*.xml", "*.sql", "*.html", "*.yaml", "*.yml", "*.properties", "*.md", "*.ps1", "*.sh")
-    $excludeDirs = @("audit_runs", "scratch", "build", ".git", ".gradle")
 
-    $files = Get-ChildItem -Path $projectRoot -Recurse -File -Include $scanExtensions | Where-Object {
-        $relPath = $_.FullName.Replace($projectRoot, "").TrimStart("\/")
-        $skip = $false
-        foreach ($ex in $excludeDirs) {
-            if ($relPath -like "$ex*" -or $relPath -like "*\$ex\*") { $skip = $true; break }
-        }
-        if ($_.Name -like "*_KO*") { $skip = $true }
-        if ($_.Name -eq "verify_sanitization.ps1" -or $_.Name -eq "build.gradle") { $skip = $true }
-        -not $skip
+    if ($normalized -ceq 'tools/scripts/verify_sanitization.ps1' -or $normalized -ceq 'tools/scripts/test_sanitization_gate.ps1') {
+        return $false
     }
 
-    foreach ($file in $files) {
-        $relPath = $file.FullName.Replace($projectRoot, "").TrimStart("\/")
-        $lines = [System.IO.File]::ReadAllLines($file.FullName, [System.Text.Encoding]::UTF8)
-        for ($i = 0; $i -lt $lines.Length; $i++) {
-            $line = $lines[$i]
-            foreach ($p in $forbiddenPatterns) {
-                if ($line -match $p.Pattern) {
-                    $violations.Add("$relPath`:L$($i + 1) [$($p.Name)]: $($line.Trim())")
-                }
-            }
+    return $binaryExtensions -notcontains [IO.Path]::GetExtension($normalized)
+}
+
+function ConvertTo-NativeArgument([string]$value) {
+    $escaped = [regex]::Replace($value, '(\\*)"', '$1$1\"')
+    $escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+    return '"' + $escaped + '"'
+}
+
+function Invoke-RepoGit([string[]]$arguments) {
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $gitPath
+    $argv = @('-C', $projectRoot, '--literal-pathspecs', '--no-pager') + $arguments
+    $info.Arguments = ($argv | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' '
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+
+    foreach ($name in @(
+        'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
+        'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES'
+    )) {
+        [void]$info.EnvironmentVariables.Remove($name)
+    }
+    $info.EnvironmentVariables['GIT_OPTIONAL_LOCKS'] = '0'
+
+    $process = [Diagnostics.Process]::new()
+    $buffer = [IO.MemoryStream]::new()
+    try {
+        $process.StartInfo = $info
+        [void]$process.Start()
+        $errors = $process.StandardError.ReadToEndAsync()
+        $process.StandardOutput.BaseStream.CopyTo($buffer)
+        $process.WaitForExit()
+        [void]$errors.GetAwaiter().GetResult()
+
+        $LASTEXITCODE = $process.ExitCode
+        if ($LASTEXITCODE -ne 0) {
+            throw "Git command failed with exit code $LASTEXITCODE."
+        }
+        return ,$buffer.ToArray()
+    }
+    finally {
+        $buffer.Dispose()
+        $process.Dispose()
+    }
+}
+
+function Get-DecodedContent([byte[]]$bytes) {
+    $encoding = $utf8
+    $offset = 0
+    $wide = $false
+    if ($bytes.Length -ge 2 -and (
+        ($bytes[0] -eq 255 -and $bytes[1] -eq 254) -or
+        ($bytes[0] -eq 254 -and $bytes[1] -eq 255)
+    )) {
+        $encoding = [Text.UnicodeEncoding]::new(($bytes[0] -eq 254), $false, $true)
+        $offset = 2
+        $wide = $true
+    }
+    elseif ([Array]::IndexOf($bytes, [byte]0) -ge 0) {
+        if ($bytes.Length % 2 -ne 0) { return }
+        $even = 0
+        $odd = 0
+        for ($i = 0; $i -lt $bytes.Length; $i += 2) {
+            if ($bytes[$i] -eq 0) { $even++ }
+            if ($bytes[$i + 1] -eq 0) { $odd++ }
+        }
+        if (($even -gt 0) -eq ($odd -gt 0)) { return }
+        $encoding = [Text.UnicodeEncoding]::new(($even -gt 0), $false, $true)
+        $wide = $true
+    }
+    elseif ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and
+        $bytes[1] -eq 187 -and $bytes[2] -eq 191) {
+        $offset = 3
+    }
+
+    $value = $encoding.GetString($bytes, $offset, $bytes.Length - $offset)
+    if ($wide -and $offset -eq 0 -and $value -match '[\x00-\x08\x0B\x0E-\x1F]') {
+        return
+    }
+    return [pscustomobject]@{ Text = $value; Wide = $wide }
+}
+
+function Test-Line([string]$line, [int]$number, [bool]$allowKorean) {
+    foreach ($name in $rules.Keys) {
+        if ($allowKorean -and $name -eq 'KoreanText') { continue }
+        if ($line -match $rules[$name]) {
+            $script:violations++
+            $msg = 'File #{0}, line {1}, rule {2}: <REDACTED>' -f $script:fileNumber, $number, $name
+            [Console]::Error.WriteLine($msg)
         }
     }
 }
 
-if ($violations.Count -gt 0) {
-    Write-Host "`n[FAIL-CLOSED] Sanitization gate detected private environment leaks ($($violations.Count) items):" -ForegroundColor Red
-    foreach ($v in $violations) {
-        Write-Host "  - $v" -ForegroundColor Red
+function Test-Text([string]$value, [bool]$allowKorean) {
+    $number = 0
+    foreach ($line in [regex]::Split($value, '\r\n|\n|\r')) {
+        $number++
+        Test-Line $line $number $allowKorean
     }
-    Append-AuditLog "SANITIZATION-GATE-FAIL | Violations: $($violations.Count)"
-    exit 1
-} else {
-    Write-Host "[SANITIZATION GATE] ALL PASS: No private environment identifiers detected." -ForegroundColor Green
-    Append-AuditLog "SANITIZATION-GATE-PASS | Clean state verified"
-    exit 0
 }
+
+function Test-StagedPatch([string]$patch, [bool]$allowKorean) {
+    $inHunk = $false
+    $number = 0
+    foreach ($line in $patch.Split([char]10)) {
+        if ($line -match '^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@') {
+            $number = [int]$Matches[1]
+            $inHunk = $true
+            continue
+        }
+        if (!$inHunk) { continue }
+        if ($line.StartsWith('+')) {
+            foreach ($part in $line.Substring(1).TrimEnd([char]13).Split([char]13)) {
+                Test-Line $part $number $allowKorean
+            }
+            $number++
+        }
+        elseif ($line.StartsWith(' ')) {
+            $number++
+        }
+        elseif ($line.StartsWith('diff --git ')) {
+            $inHunk = $false
+        }
+    }
+}
+
+function Append-AuditLog([string]$status) {
+    $stream = $null
+    try {
+        $directory = [IO.Path]::Combine($projectRoot, 'audit', 'runs')
+        [void][IO.Directory]::CreateDirectory($directory)
+        $id = [Guid]::NewGuid().ToString('N')
+        $path = [IO.Path]::Combine($directory, "sanitization-$id.json")
+        $record = [ordered]@{
+            utc = [DateTime]::UtcNow.ToString('o')
+            mode = $Mode
+            status = $status
+            files = $script:fileNumber
+            findings = $script:violations
+        }
+        $data = $utf8.GetBytes((ConvertTo-Json $record -Compress) + "`n")
+        $stream = [IO.File]::Open(
+            $path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::Read
+        )
+        $stream.Write($data, 0, $data.Length)
+        $stream.Flush()
+    }
+    catch {
+        [Console]::Error.WriteLine('Warning: audit receipt could not be written.')
+    }
+    finally {
+        if ($null -ne $stream) { $stream.Dispose() }
+    }
+}
+
+$projectRoot = $null
+$status = 'ERROR'
+try {
+    if (!$PSBoundParameters.ContainsKey('TargetDir')) {
+        $TargetDir = Join-Path $PSScriptRoot '../..'
+    }
+    $projectRoot = (Resolve-Path -LiteralPath $TargetDir).Path
+    $gitPath = (Get-Command git -CommandType Application -ErrorAction Stop).Source
+
+    $prefix = $utf8.GetString((Invoke-RepoGit @('rev-parse', '--show-prefix')))
+    if ($prefix.TrimEnd([char]13, [char]10).Length -ne 0) {
+        throw 'Target must be the repository root.'
+    }
+
+    if ($Mode -eq 'Staged') {
+        $argsList = @(
+            'diff', '--cached', '--no-renames', '--name-only', '-z',
+            '--diff-filter=ACMT', '--'
+        )
+    }
+    else {
+        $argsList = @('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--')
+    }
+    $names = $utf8.GetString((Invoke-RepoGit $argsList))
+    foreach ($relative in $names.Split([char]0)) {
+        if (!$relative -or !(Test-ScannableFile $relative)) { continue }
+        $script:fileNumber++
+        $allowKorean = [IO.Path]::GetFileName($relative) -clike '*_KO.md'
+
+        if ($Mode -eq 'Full') {
+            $path = [IO.Path]::Combine($projectRoot, $relative)
+            if (![IO.File]::Exists($path)) {
+                $deleted = Invoke-RepoGit @('ls-files', '--deleted', '-z', '--', $relative)
+                if ($deleted.Length -gt 0) { continue }
+                throw 'Listed file unavailable.'
+            }
+            $content = Get-DecodedContent ([IO.File]::ReadAllBytes($path))
+            if ($null -ne $content) { Test-Text $content.Text $allowKorean }
+            continue
+        }
+
+        $blob = Invoke-RepoGit @('cat-file', 'blob', ":$relative")
+        $content = Get-DecodedContent $blob
+        if ($null -eq $content) { continue }
+        if ($content.Wide) {
+            Test-Text $content.Text $allowKorean
+            continue
+        }
+
+        $diff = Invoke-RepoGit @(
+            'diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff',
+            '--no-textconv', '--unified=0', '--', $relative
+        )
+        $patch = [Text.Encoding]::UTF8.GetString($diff)
+        if ($patch -match '(?m)^Binary files ') {
+            Test-Text $content.Text $allowKorean
+        }
+        else {
+            Test-StagedPatch $patch $allowKorean
+        }
+    }
+    if ($script:violations -gt 0) { $status = 'FAIL' }
+    else { $status = 'PASS' }
+}
+catch {
+    [Console]::Error.WriteLine("Sanitization scan could not complete: $_")
+}
+if ($null -ne $projectRoot) { Append-AuditLog $status }
+[Console]::WriteLine("Sanitization $status")
+if ($status -eq 'PASS') { exit 0 }
+exit 1
