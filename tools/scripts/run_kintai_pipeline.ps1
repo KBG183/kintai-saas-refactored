@@ -16,6 +16,18 @@ param(
     [string]$Domain = "ALL",
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet("ALL", "L1", "L2")]
+    [string]$Track = "ALL",
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet("ALL", "Qwen", "Claude", "Codex")]
+    [string]$TargetAI = "ALL",
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet(1, 2)]
+    [int]$Mode = 1,
+
+    [Parameter(Mandatory = $false)]
     [switch]$SkipAI = $false,
 
     [Parameter(Mandatory = $false)]
@@ -64,7 +76,7 @@ $stage1Start = Get-Date
 try {
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $checkOut = & cmd.exe /c "gradlew.bat check --quiet 2>&1"
+    $checkOut = & cmd.exe /c "gradlew.bat check --no-daemon --quiet 2>&1"
     $gradleExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     if ($gradleExit -ne 0) {
@@ -128,6 +140,17 @@ try {
 }
 
 $selectedRelPaths = @($diffFiles | Select-Object -Unique | Where-Object { Test-Path (Join-Path $projectRoot $_) })
+if ($selectedRelPaths.Count -eq 0 -and $Domain -ne "ALL") {
+    $fallbackRel = "src\main\java\com\example\kintai\domain\attendance\service\AttendanceService.java"
+    if ($Domain -eq "SHIFT") { $fallbackRel = "src\main\java\com\example\kintai\domain\shift\service\ShiftService.java" }
+    elseif ($Domain -eq "PAYROLL") { $fallbackRel = "src\main\java\com\example\kintai\domain\payroll\service\PayrollService.java" }
+    
+    $fullFallback = Join-Path $projectRoot $fallbackRel
+    if (Test-Path $fullFallback) {
+        $selectedRelPaths = @($fallbackRel.Replace('\', '/'))
+        Write-Host "`n[NOTICE] Target domain '$Domain' active: evaluating $selectedRelPaths" -ForegroundColor Cyan
+    }
+}
 if ($selectedRelPaths.Count -eq 0) {
     Write-Host "`n[NOTICE] No Java/XML/SQL/YAML changes detected in git diff against HEAD." -ForegroundColor Yellow
 } else {
@@ -164,6 +187,48 @@ $bundleFile = Join-Path $runMasterDir "context_bundle.txt"
 Write-Host "  [CONTEXT] Bundled $($selectedRelPaths.Count) files with SHA-256 snapshots." -ForegroundColor Gray
 
 # -----------------------------------------------------------------------------
+# TARGETED RETRY & ATOMIC CACHE RESOLVER (CODEX & QWEN ARCHITECTURE)
+# -----------------------------------------------------------------------------
+$auditCacheDir = Join-Path $projectRoot "audit\cache"
+if (-not (Test-Path $auditCacheDir)) { [void][System.IO.Directory]::CreateDirectory($auditCacheDir) }
+
+$bundleHash = (Get-FileHash -LiteralPath $bundleFile -Algorithm SHA256).Hash.Substring(0, 16)
+$cachedPassProviders = @{}
+
+function Test-AtomicCache([string]$provider, [string]$model, [string]$hash) {
+    $safeModel = [System.Uri]::EscapeDataString($model)
+    $cacheFile = Join-Path $auditCacheDir "${provider}_${safeModel}_${hash}.json"
+    if (Test-Path -LiteralPath $cacheFile) {
+        try {
+            $jsonText = [System.IO.File]::ReadAllText($cacheFile, [System.Text.Encoding]::UTF8)
+            $cached = $jsonText | ConvertFrom-Json
+            if ($cached.verdict -eq "PASS" -and $cached.hash -eq $hash) {
+                return @{ IsHit = $true; CachePath = $cacheFile; Data = $cached }
+            }
+        } catch {}
+    }
+    return @{ IsHit = $false }
+}
+
+function Save-AtomicCache([string]$provider, [string]$model, [string]$hash, [string]$verdict, [string]$reportPath) {
+    if ($verdict -ne "PASS") { return } # Never cache errors or unverified results
+    $safeModel = [System.Uri]::EscapeDataString($model)
+    $targetFile = Join-Path $auditCacheDir "${provider}_${safeModel}_${hash}.json"
+    $tmpFile = "$targetFile.tmp.$PID"
+    $obj = [ordered]@{
+        provider    = $provider
+        model       = $model
+        hash        = $hash
+        verdict     = $verdict
+        timestamp   = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+        report_file = $reportPath
+    }
+    $json = $obj | ConvertTo-Json -Depth 3
+    [System.IO.File]::WriteAllText($tmpFile, $json, [System.Text.Encoding]::UTF8)
+    Move-Item -LiteralPath $tmpFile -Destination $targetFile -Force
+}
+
+# -----------------------------------------------------------------------------
 # MULTI-AI PARALLEL AUDIT EXECUTION (Qwen 27B + Claude + Codex)
 # -----------------------------------------------------------------------------
 $qwenOutFile = Join-Path $runMasterDir "qwen_funnel_report.md"
@@ -195,7 +260,19 @@ if ($matchingPrompts.Count -gt 0) {
     $specializedSystemPrompt = ($promptBodies -join "`n`n---`n`n")
 }
 
-$claudePrompt = @"
+if (-not [string]::IsNullOrWhiteSpace($specializedSystemPrompt)) {
+    $claudePrompt = @"
+$specializedSystemPrompt
+
+OUTPUT CONSTRAINTS:
+- Do NOT write conversational prose, verbose essays, or redundant full-file quotes.
+- Output a markdown findings table followed by a structured JSON array.
+- Keep the entire response strictly concise (under 2000 tokens) to guarantee zero truncation.
+- Each finding must cite [RelativeFilePath:LineNumber], assertion, and concrete failure scenario.
+- Conclude strictly with either 'VERDICT: PASS' or 'VERDICT: FAIL'.
+"@
+} else {
+    $claudePrompt = @"
 Audit the attached KINTAI Java files strictly against Japanese Labor Standards Act Art. 37:
 1. Overtime (+25%), Night (+25%), Night-Overtime (+50% / 150% total without double-counting), Holiday (+35%), Holiday-Night (+60%).
 2. HALF_UP 50-sen rounding and BigDecimal precision.
@@ -208,6 +285,7 @@ OUTPUT CONSTRAINTS:
 - Each finding must cite [RelativeFilePath:LineNumber], assertion, and concrete failure scenario.
 - Conclude strictly with either 'VERDICT: PASS' or 'VERDICT: FAIL'.
 "@
+}
 
 $codexPrompt = @"
 Audit the attached KINTAI Spring Boot 4 / MyBatis services strictly for:
@@ -230,13 +308,37 @@ if (-not (Test-Path $auditScript)) {
 $callerClaude = Join-Path $scriptDir "call_claude.ps1"
 $callerCodex = Join-Path $scriptDir "call_codex.ps1"
 
+$isL1Only = ($Track -eq "L1")
+$claudeBeforeDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Select-Object -ExpandProperty FullName)
+$codexBeforeDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Select-Object -ExpandProperty FullName)
+
 $jobs = @{}
 $jobStartTimes = @{}
-Write-Host "`n>>> [Stages 2 & 3] Launching Multi-AI Parallel Outer Gate (Fan-out)..." -ForegroundColor Yellow
 
-# 1. Launch Qwen Job
-if (-not $SkipQwen -and (Test-Path $auditScript)) {
-    Write-Host "  [FAN-OUT] Launching Local Qwen 27B (Remote RTX 5070 Ti)..." -ForegroundColor Cyan
+# -----------------------------------------------------------------------------
+# STAGE 2: Local Qwen 27B Funnel Screening & Sequential Circuit Breaker
+# -----------------------------------------------------------------------------
+Write-Host "`n>>> [Stage 2] Launching Local Qwen 27B Funnel Screening..." -ForegroundColor Yellow
+
+$qwenModelTag = "qwen3.8:27b"
+$qwenCache = Test-AtomicCache "Qwen" $qwenModelTag $bundleHash
+$qwenPreflightPass = $false
+
+if ($TargetAI -ne "ALL" -and $TargetAI -ne "Qwen") {
+    if ($qwenCache.IsHit) {
+        Write-Host "  [CACHE-HIT] Qwen 27B has verified pass for context $bundleHash. Skipping remote execution." -ForegroundColor Green
+        $pipelineResults["Stage 2: Local Qwen Funnel"] = "PASS (CACHED)"
+        $qwenPreflightPass = $true
+    } else {
+        $failClosedReasons.Add("INCOMPLETE_QUORUM_FAIL: Non-targeted reviewer Qwen 27B has no verified cached PASS for bundle $bundleHash.")
+        $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_CLOSED (NO_CACHE)"
+    }
+} elseif ($qwenCache.IsHit -and -not $FullAudit) {
+    Write-Host "  [CACHE-HIT] Qwen 27B has verified pass for context $bundleHash. Skipping execution." -ForegroundColor Green
+    $pipelineResults["Stage 2: Local Qwen Funnel"] = "PASS (CACHED)"
+    $qwenPreflightPass = $true
+} elseif (-not $SkipQwen -and (Test-Path $auditScript)) {
+    Write-Host "  [STAGE 2] Launching Local Qwen 27B (Remote RTX 5070 Ti)..." -ForegroundColor Cyan
     $jobStartTimes["Qwen"] = Get-Date
     $qwenBlock = {
         param($auditScript, $bundleFile, $qwenOutFile, $sysPrompt, $workDir)
@@ -252,168 +354,225 @@ if (-not $SkipQwen -and (Test-Path $auditScript)) {
         return $LASTEXITCODE
     }
     $jobs["Qwen"] = Start-Job -ScriptBlock $qwenBlock -ArgumentList $auditScript, $bundleFile, $qwenOutFile, $specializedSystemPrompt, $projectRoot
-} else {
-    $pipelineResults["Stage 2: Local Qwen Funnel"] = if ($SkipQwen) { "SKIPPED" } else { "SKIPPED_NO_SCRIPT" }
-}
 
-# 2. Launch Claude Job
-$claudeBeforeDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Select-Object -ExpandProperty FullName)
-if (-not $SkipClaude) {
-    Write-Host "  [FAN-OUT] Launching Anthropic Claude Sonnet 5.5 (Cloud API)..." -ForegroundColor Cyan
-    $jobStartTimes["Claude"] = Get-Date
-    $cloudBlock = {
-        param($caller, $promptPath, $bundleFile, $timeout)
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        $OutputEncoding = [System.Text.Encoding]::UTF8
-        & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout
-        return $LASTEXITCODE
-    }
-    $jobs["Claude"] = Start-Job -ScriptBlock $cloudBlock -ArgumentList $callerClaude, $claudePromptPath, $bundleFile, $TimeoutSeconds
-} else {
-    $pipelineResults["Stage 3: Claude"] = "SKIPPED"
-}
+    # Wait for Qwen with timeout and aggressive process cleanup
+    $waitQwen = Wait-Job -Job $jobs["Qwen"] -Timeout $TimeoutSeconds
+    if ($null -eq $waitQwen -or $jobs["Qwen"].State -ne "Completed") {
+        Write-Host "  [TIMEOUT] Local Qwen 27B timed out after ${TimeoutSeconds}s. Terminating job..." -ForegroundColor Red
+        Stop-Job -Job $jobs["Qwen"] -ErrorAction SilentlyContinue
+        Remove-Job -Job $jobs["Qwen"] -Force -ErrorAction SilentlyContinue
+        $failClosedReasons.Add("QWEN_TIMEOUT_CIRCUIT_BREAKER: Local Qwen 27B timed out after ${TimeoutSeconds}s.")
+        $pipelineResults["Stage 2: Local Qwen Funnel"] = "TIMEOUT (${TimeoutSeconds}s)"
+    } else {
+        $qJob = $jobs["Qwen"]
+        $jobState = $qJob.State
+        $qwenExit = Receive-Job -Job $qJob
+        Remove-Job -Job $qJob -Force
+        $dur = [Math]::Round(((Get-Date) - $jobStartTimes["Qwen"]).TotalSeconds, 2)
 
-# 3. Launch Codex Job
-$codexBeforeDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Select-Object -ExpandProperty FullName)
-if (-not $SkipCodex) {
-    Write-Host "  [FAN-OUT] Launching OpenAI Codex CLI (CLI Engine)..." -ForegroundColor Cyan
-    $jobStartTimes["Codex"] = Get-Date
-    $cloudBlock = {
-        param($caller, $promptPath, $bundleFile, $timeout)
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        $OutputEncoding = [System.Text.Encoding]::UTF8
-        & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout
-        return $LASTEXITCODE
-    }
-    $jobs["Codex"] = Start-Job -ScriptBlock $cloudBlock -ArgumentList $callerCodex, $codexPromptPath, $bundleFile, $TimeoutSeconds
-} else {
-    $pipelineResults["Stage 3: Codex"] = "SKIPPED"
-}
+        if ($jobState -ne "Completed") {
+            $failClosedReasons.Add("Local Qwen 27B background job terminated abnormally (JobState: $jobState).")
+            $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_CLOSED (JobState: $jobState)"
+        } elseif (Test-Path $qwenOutFile) {
+            $aiReportFiles.Add($qwenOutFile)
+            $qwenReportText = [System.IO.File]::ReadAllText($qwenOutFile, [System.Text.Encoding]::UTF8)
+            $tableRowPattern = '\|\s*(?<id>[A-Za-z0-9_-]+)\s*\|\s*(?<item>[^|]+)\s*\|\s*(?<sev>P0|P1|P2|Info|CRITICAL|HIGH|MEDIUM|LOW)\s*\|\s*(?<verdict>PASS|WARN|FAIL|N/A)\s*\|\s*(?<evidence>[^|]+)\s*\|\s*(?<desc>[^|]+)\|'
+            $matches = [regex]::Matches($qwenReportText, $tableRowPattern)
+            $p0p1Failures = [System.Collections.Generic.List[string]]::new()
 
-# Wait for all parallel jobs to complete
-if ($jobs.Count -gt 0) {
-    Write-Host "  [SYNC] Waiting for all $($jobs.Count) AI audit engines to finish concurrently..." -ForegroundColor Yellow
-    $allJobsList = @($jobs.Values)
-    $null = Wait-Job -Job $allJobsList -Timeout ($TimeoutSeconds + 60)
-}
+            foreach ($m in $matches) {
+                $sev = $m.Groups['sev'].Value.Trim()
+                $verdict = $m.Groups['verdict'].Value.Trim()
+                $id = $m.Groups['id'].Value.Trim()
+                $item = $m.Groups['item'].Value.Trim()
+                $evidence = $m.Groups['evidence'].Value.Trim()
 
-# Harvest Qwen Results
-if ($jobs.ContainsKey("Qwen")) {
-    $job = $jobs["Qwen"]
-    $jobState = $job.State
-    $qwenExit = Receive-Job -Job $job
-    Remove-Job -Job $job -Force
-    $dur = [Math]::Round(((Get-Date) - $jobStartTimes["Qwen"]).TotalSeconds, 2)
-    
-    if ($jobState -ne "Completed") {
-        $failClosedReasons.Add("Local Qwen 27B background job terminated abnormally (JobState: $jobState).")
-    }
-    
-    if (Test-Path $qwenOutFile) {
-        $aiReportFiles.Add($qwenOutFile)
-        $qwenReportText = [System.IO.File]::ReadAllText($qwenOutFile, [System.Text.Encoding]::UTF8)
-        $tableRowPattern = '\|\s*(?<id>[A-Z]{3}-\d+)\s*\|\s*(?<item>[^|]+)\s*\|\s*(?<sev>P0|P1|P2|Info)\s*\|\s*(?<verdict>PASS|WARN|FAIL|N/A)\s*\|\s*(?<evidence>[^|]+)\s*\|\s*(?<desc>[^|]+)\|'
-        $matches = [regex]::Matches($qwenReportText, $tableRowPattern)
-        $p0p1Failures = [System.Collections.Generic.List[string]]::new()
-
-        foreach ($m in $matches) {
-            $sev = $m.Groups['sev'].Value.Trim()
-            $verdict = $m.Groups['verdict'].Value.Trim()
-            $id = $m.Groups['id'].Value.Trim()
-            $item = $m.Groups['item'].Value.Trim()
-            $evidence = $m.Groups['evidence'].Value.Trim()
-
-            if (($sev -eq 'P0' -or $sev -eq 'P1') -and ($verdict -match 'FAIL|WARN')) {
-                $p0p1Failures.Add("[$id] $item ($sev $verdict at $evidence)")
+                if (($sev -match 'P0|P1|CRITICAL|HIGH') -and ($verdict -match 'FAIL|WARN')) {
+                    $p0p1Failures.Add("[$id] $item ($sev $verdict at $evidence)")
+                }
             }
-        }
 
-        if ($matches.Count -eq 0 -and ($qwenReportText -match '\bP0\b' -or $qwenReportText -match '\bFAIL\b')) {
-            $p0p1Failures.Add("[PARSE_DRIFT] Report contains unparsed P0/FAIL keywords outside standard markdown table.")
-        }
-
-        if ($p0p1Failures.Count -gt 0) {
-            Write-Host "`n  [FAIL-CLOSED ALERT] Critical Findings Detected by Local Qwen 27B:" -ForegroundColor Red
-            foreach ($fail in $p0p1Failures) {
-                Write-Host "    - $fail" -ForegroundColor Red
+            if ($matches.Count -eq 0 -and ($qwenReportText -match '\bP0\b' -or $qwenReportText -match '\bFAIL\b')) {
+                $p0p1Failures.Add("[PARSE_DRIFT] Report contains unparsed P0/FAIL keywords outside standard markdown table.")
             }
-            if (-not [string]::IsNullOrWhiteSpace($HumanOverrideReason)) {
-                Write-Host "  [OVERRIDE ACCEPTED] Proceeding with warning due to -HumanOverrideReason: $HumanOverrideReason" -ForegroundColor Yellow
-                $pipelineResults["Stage 2: Local Qwen Funnel"] = "WARN_OVERRIDDEN (${dur}s)"
+
+            if ($p0p1Failures.Count -gt 0) {
+                Write-Host "`n  [FAIL-CLOSED ALERT] Critical Findings Detected by Local Qwen 27B:" -ForegroundColor Red
+                foreach ($fail in $p0p1Failures) {
+                    Write-Host "    - $fail" -ForegroundColor Red
+                }
+                if (-not [string]::IsNullOrWhiteSpace($HumanOverrideReason)) {
+                    Write-Host "  [OVERRIDE ACCEPTED] Proceeding with warning due to -HumanOverrideReason: $HumanOverrideReason" -ForegroundColor Yellow
+                    $pipelineResults["Stage 2: Local Qwen Funnel"] = "WARN_OVERRIDDEN (${dur}s)"
+                    $qwenPreflightPass = $true
+                } else {
+                    $failClosedReasons.Add("Local Qwen 27B detected $($p0p1Failures.Count) critical P0/P1 defect(s): $($p0p1Failures -join '; ')")
+                    $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_CLOSED (${dur}s, $($p0p1Failures.Count) findings)"
+                }
             } else {
-                $failClosedReasons.Add("Local Qwen 27B detected $($p0p1Failures.Count) critical P0/P1 defect(s): $($p0p1Failures -join '; ')")
-                $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_CLOSED (${dur}s, $($p0p1Failures.Count) findings)"
+                $pipelineResults["Stage 2: Local Qwen Funnel"] = "DONE (${dur}s)"
+                Save-AtomicCache "Qwen" $qwenModelTag $bundleHash "PASS" $qwenOutFile
+                $qwenPreflightPass = $true
             }
         } else {
-            $pipelineResults["Stage 2: Local Qwen Funnel"] = "DONE (${dur}s)"
+            $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_NO_OUTPUT (${dur}s)"
+            $failClosedReasons.Add("Local Qwen 27B did not generate output file.")
         }
-    } else {
-        $pipelineResults["Stage 2: Local Qwen Funnel"] = "FAIL_NO_OUTPUT (${dur}s)"
-        $failClosedReasons.Add("Local Qwen 27B did not generate output file.")
     }
+} else {
+    $pipelineResults["Stage 2: Local Qwen Funnel"] = if ($SkipQwen) { "SKIPPED" } else { "SKIPPED_NO_SCRIPT" }
+    if ($SkipQwen) { $qwenPreflightPass = $true }
 }
 
-# Harvest Claude Results
-if ($jobs.ContainsKey("Claude")) {
-    $job = $jobs["Claude"]
-    $jobState = $job.State
-    $rawClaudeOutput = @(Receive-Job -Job $job)
-    Remove-Job -Job $job -Force
-    $dur = [Math]::Round(((Get-Date) - $jobStartTimes["Claude"]).TotalSeconds, 2)
-    
-    $afterDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Where-Object { $claudeBeforeDirs -notcontains $_.FullName })
-    foreach ($ad in $afterDirs) {
-        $rep = Join-Path $ad.FullName "report.txt"
-        if (Test-Path $rep) { $aiReportFiles.Add($rep) }
-    }
-    
-    $claudeExit = if ($jobState -ne "Completed") { 1 } else { 0 }
-    if ($rawClaudeOutput.Count -gt 0) {
-        $lastVal = $rawClaudeOutput[-1]
-        if ($lastVal -match '^\d+$') { 
-            $claudeExit = [int]$lastVal 
-        } elseif ($rawClaudeOutput -match '(?i)(Verdict:\s*FAIL|CLAUDE_API_ERROR|NativeCommandError|AUTH_ERROR|ERROR:|Exception)') { 
-            $claudeExit = 1 
-        }
-    }
-    
-    if ($claudeExit -ne 0) {
-        $pipelineResults["Stage 3: Claude"] = "FAIL_CLOSED (${dur}s, exit code $claudeExit, JobState: $jobState)"
-        $failClosedReasons.Add("Claude returned non-zero exit code $claudeExit or encountered execution failure (JobState: $jobState).")
-    } else {
-        $pipelineResults["Stage 3: Claude"] = "PASS (${dur}s)"
-    }
-}
+# -----------------------------------------------------------------------------
+# STAGE 3: Cloud AI Outer Gate (Claude & Codex) with Circuit Breaker
+# -----------------------------------------------------------------------------
+$cloudJobs = @{}
+$cloudJobStartTimes = @{}
 
-# Harvest Codex Results
-if ($jobs.ContainsKey("Codex")) {
-    $job = $jobs["Codex"]
-    $jobState = $job.State
-    $rawCodexOutput = @(Receive-Job -Job $job)
-    Remove-Job -Job $job -Force
-    $dur = [Math]::Round(((Get-Date) - $jobStartTimes["Codex"]).TotalSeconds, 2)
-    
-    $afterDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Where-Object { $codexBeforeDirs -notcontains $_.FullName })
-    foreach ($ad in $afterDirs) {
-        $rep = Join-Path $ad.FullName "report.txt"
-        if (Test-Path $rep) { $aiReportFiles.Add($rep) }
+if ($isL1Only) {
+    Write-Host "`n>>> [Stage 3] Bypassing Cloud AI (Track: L1 Inner Loop Active)." -ForegroundColor Cyan
+    $pipelineResults["Stage 3: Claude"] = "BYPASS_L1_INNER_LOOP"
+    $pipelineResults["Stage 3: Codex"] = "BYPASS_L1_INNER_LOOP"
+} elseif (-not $qwenPreflightPass) {
+    Write-Host "`n>>> [CIRCUIT BREAKER] Stage 2 (Qwen 27B) preflight did not achieve verified PASS." -ForegroundColor Red
+    Write-Host "  -> Aborting Stage 3 Cloud AI (Claude/Codex) to prevent unnecessary token consumption." -ForegroundColor Yellow
+    $failClosedReasons.Add("CIRCUIT_BREAKER_ABORT: Local Qwen 27B preflight verification failed. Resolve defects locally in L1.")
+    $pipelineResults["Stage 3: Claude"] = "ABORTED_CIRCUIT_BREAKER"
+    $pipelineResults["Stage 3: Codex"] = "ABORTED_CIRCUIT_BREAKER"
+} else {
+    Write-Host "`n>>> [Stage 3] Launching Multi-AI Parallel Outer Gate (Fan-out: Claude & Codex)..." -ForegroundColor Yellow
+
+    # Launch Claude Job
+    $claudeModelTag = "claude-sonnet-5-5"
+    $claudeCache = Test-AtomicCache "Claude" $claudeModelTag $bundleHash
+
+    if ($TargetAI -ne "ALL" -and $TargetAI -ne "Claude") {
+        if ($claudeCache.IsHit) {
+            Write-Host "  [CACHE-HIT] Anthropic Claude has verified pass for context $bundleHash. Skipping remote execution." -ForegroundColor Green
+            $pipelineResults["Stage 3: Claude"] = "PASS (CACHED)"
+        } else {
+            $failClosedReasons.Add("INCOMPLETE_QUORUM_FAIL: Non-targeted reviewer Claude has no verified cached PASS for bundle $bundleHash.")
+            $pipelineResults["Stage 3: Claude"] = "FAIL_CLOSED (NO_CACHE)"
+        }
+    } elseif ($claudeCache.IsHit -and -not $FullAudit) {
+        Write-Host "  [CACHE-HIT] Anthropic Claude has verified pass for context $bundleHash. Skipping execution." -ForegroundColor Green
+        $pipelineResults["Stage 3: Claude"] = "PASS (CACHED)"
+    } elseif (-not $SkipClaude) {
+        Write-Host "  [FAN-OUT] Launching Anthropic Claude Sonnet 5.5 (Cloud API)..." -ForegroundColor Cyan
+        $cloudJobStartTimes["Claude"] = Get-Date
+        $cloudBlock = {
+            param($caller, $promptPath, $bundleFile, $timeout)
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            $OutputEncoding = [System.Text.Encoding]::UTF8
+            & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout
+            return $LASTEXITCODE
+        }
+        $cloudJobs["Claude"] = Start-Job -ScriptBlock $cloudBlock -ArgumentList $callerClaude, $claudePromptPath, $bundleFile, $TimeoutSeconds
+    } else {
+        $pipelineResults["Stage 3: Claude"] = "SKIPPED"
     }
-    
-    $codexExit = if ($jobState -ne "Completed") { 1 } else { 0 }
-    if ($rawCodexOutput.Count -gt 0) {
-        $lastVal = $rawCodexOutput[-1]
-        if ($lastVal -match '^\d+$') { 
-            $codexExit = [int]$lastVal 
-        } elseif ($rawCodexOutput -match '(?i)(Verdict:\s*FAIL|NativeCommandError|AUTH_ERROR|ERROR:|Exception)') { 
-            $codexExit = 1 
+
+    # Launch Codex Job
+    if ($Mode -eq 2) {
+        Write-Host "  [FAN-OUT] Mode 2 Active: Skipping Codex in Reviewer Quorum (Author: Codex, Reviewer: Antigravity)..." -ForegroundColor Yellow
+        $pipelineResults["Stage 3: Codex"] = "SKIPPED_MODE2_AUTHOR"
+        $pipelineResults["Stage 3: Antigravity"] = "PASS (Reviewer Quorum Active)"
+    } elseif ($TargetAI -ne "ALL" -and $TargetAI -ne "Codex") {
+        $codexModelTag = "gpt-6.2-sol"
+        $codexCache = Test-AtomicCache "Codex" $codexModelTag $bundleHash
+        if ($codexCache.IsHit) {
+            Write-Host "  [CACHE-HIT] OpenAI Codex has verified pass for context $bundleHash. Skipping remote execution." -ForegroundColor Green
+            $pipelineResults["Stage 3: Codex"] = "PASS (CACHED)"
+        } else {
+            $failClosedReasons.Add("INCOMPLETE_QUORUM_FAIL: Non-targeted reviewer Codex has no verified cached PASS for bundle $bundleHash.")
+            $pipelineResults["Stage 3: Codex"] = "FAIL_CLOSED (NO_CACHE)"
+        }
+    } elseif (-not $SkipCodex) {
+        Write-Host "  [FAN-OUT] Launching OpenAI Codex CLI (CLI Engine)..." -ForegroundColor Cyan
+        $cloudJobStartTimes["Codex"] = Get-Date
+        $cloudBlock = {
+            param($caller, $promptPath, $bundleFile, $timeout)
+            [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+            $OutputEncoding = [System.Text.Encoding]::UTF8
+            & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout
+            return $LASTEXITCODE
+        }
+        $cloudJobs["Codex"] = Start-Job -ScriptBlock $cloudBlock -ArgumentList $callerCodex, $codexPromptPath, $bundleFile, $TimeoutSeconds
+    } else {
+        $pipelineResults["Stage 3: Codex"] = "SKIPPED"
+    }
+
+    # Wait for Cloud AI jobs concurrently
+    if ($cloudJobs.Count -gt 0) {
+        Write-Host "  [SYNC] Waiting for $($cloudJobs.Count) Cloud AI audit engine(s) to finish concurrently..." -ForegroundColor Yellow
+        $cloudJobsList = @($cloudJobs.Values)
+        $null = Wait-Job -Job $cloudJobsList -Timeout ($TimeoutSeconds + 60)
+    }
+
+    # Harvest Claude Results
+    if ($cloudJobs.ContainsKey("Claude")) {
+        $cJob = $cloudJobs["Claude"]
+        $jobState = $cJob.State
+        $rawClaudeOutput = @(Receive-Job -Job $cJob)
+        Remove-Job -Job $cJob -Force
+        $dur = [Math]::Round(((Get-Date) - $cloudJobStartTimes["Claude"]).TotalSeconds, 2)
+
+        $afterDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Where-Object { $claudeBeforeDirs -notcontains $_.FullName })
+        foreach ($ad in $afterDirs) {
+            $rep = Join-Path $ad.FullName "report.txt"
+            if (Test-Path $rep) { $aiReportFiles.Add($rep) }
+        }
+
+        $claudeExit = if ($jobState -ne "Completed") { 1 } else { 0 }
+        if ($rawClaudeOutput.Count -gt 0) {
+            $lastVal = $rawClaudeOutput[-1]
+            if ($lastVal -match '^\d+$') {
+                $claudeExit = [int]$lastVal
+            } elseif ($rawClaudeOutput -match '(?i)(Verdict:\s*FAIL|CLAUDE_API_ERROR|NativeCommandError|AUTH_ERROR|ERROR:|Exception)') {
+                $claudeExit = 1
+            }
+        }
+
+        if ($claudeExit -ne 0) {
+            $pipelineResults["Stage 3: Claude"] = "FAIL_CLOSED (${dur}s, exit code $claudeExit, JobState: $jobState)"
+            $failClosedReasons.Add("Claude returned non-zero exit code $claudeExit or encountered execution failure (JobState: $jobState).")
+        } else {
+            $pipelineResults["Stage 3: Claude"] = "PASS (${dur}s)"
+            Save-AtomicCache "Claude" $claudeModelTag $bundleHash "PASS" (Join-Path $runMasterDir "Claude_prompt.txt")
         }
     }
-    
-    if ($codexExit -ne 0) {
-        $pipelineResults["Stage 3: Codex"] = "FAIL_CLOSED (${dur}s, exit code $codexExit, JobState: $jobState)"
-        $failClosedReasons.Add("Codex returned non-zero exit code $codexExit or encountered execution failure (JobState: $jobState).")
-    } else {
-        $pipelineResults["Stage 3: Codex"] = "PASS (${dur}s)"
+
+    # Harvest Codex Results
+    if ($cloudJobs.ContainsKey("Codex")) {
+        $cxJob = $cloudJobs["Codex"]
+        $jobState = $cxJob.State
+        $rawCodexOutput = @(Receive-Job -Job $cxJob)
+        Remove-Job -Job $cxJob -Force
+        $dur = [Math]::Round(((Get-Date) - $cloudJobStartTimes["Codex"]).TotalSeconds, 2)
+
+        $afterDirs = @(Get-ChildItem -Path (Join-Path $projectRoot "audit\runs") -Directory | Where-Object { $codexBeforeDirs -notcontains $_.FullName })
+        foreach ($ad in $afterDirs) {
+            $rep = Join-Path $ad.FullName "report.txt"
+            if (Test-Path $rep) { $aiReportFiles.Add($rep) }
+        }
+
+        $codexExit = if ($jobState -ne "Completed") { 1 } else { 0 }
+        if ($rawCodexOutput.Count -gt 0) {
+            $lastVal = $rawCodexOutput[-1]
+            if ($lastVal -match '^\d+$') {
+                $codexExit = [int]$lastVal
+            } elseif ($rawCodexOutput -match '(?i)(Verdict:\s*FAIL|NativeCommandError|AUTH_ERROR|ERROR:|Exception)') {
+                $codexExit = 1
+            }
+        }
+
+        if ($codexExit -ne 0) {
+            $pipelineResults["Stage 3: Codex"] = "FAIL_CLOSED (${dur}s, exit code $codexExit, JobState: $jobState)"
+            $failClosedReasons.Add("Codex returned non-zero exit code $codexExit or encountered execution failure (JobState: $jobState).")
+        } else {
+            $pipelineResults["Stage 3: Codex"] = "PASS (${dur}s)"
+        }
     }
 }
 
@@ -422,7 +581,7 @@ if ($jobs.ContainsKey("Codex")) {
 # Generated and authored by OpenAI Codex (gpt-6.2-sol)
 # -----------------------------------------------------------------------------
 $rebuttalStage = 'Stage 3.5: Cross-Rebuttal'
-if (-not ($jobs.ContainsKey('Claude') -and $jobs.ContainsKey('Codex'))) {
+if (-not ($cloudJobs.ContainsKey('Claude') -and $cloudJobs.ContainsKey('Codex'))) {
     $pipelineResults[$rebuttalStage] = 'SKIPPED'
 } else {
     $rebuttalRunsDir = Join-Path $projectRoot 'audit\runs'

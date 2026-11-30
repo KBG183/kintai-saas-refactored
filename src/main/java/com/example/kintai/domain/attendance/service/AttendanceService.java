@@ -29,13 +29,33 @@ public class AttendanceService {
      */
     @Transactional
     public AttendanceDto punch(AttendancePunchDto punchDto) {
-        Long storeStaffId = punchDto.getStoreStaffId();
+        if (punchDto == null) {
+            throw new IllegalArgumentException("打刻リクエストDTOは必須です。");
+        }
         String punchType = punchDto.getPunchType();
+        if (punchType == null) {
+            throw new IllegalArgumentException("打刻種別を指定してください。");
+        }
+        Long storeStaffId = punchDto.getStoreStaffId();
+        if (storeStaffId == null) {
+            throw new IllegalArgumentException("店舗スタッフIDは必須です。");
+        }
         LocalDateTime now = LocalDateTime.now();
         LocalDate today = now.toLocalDate();
 
         // 排他制御: 同時打刻の競合を防止する悲観的ロック
         attendanceMapper.lockStoreStaffForUpdate(storeStaffId);
+
+        // SEC-01: 店舗所属・テナント境界検証 (IDOR防御)
+        Long actualStoreId = attendanceMapper.findStoreIdByStaffId(storeStaffId);
+        if (actualStoreId == null) {
+            throw new IllegalArgumentException("存在しないスタッフです。(ID: " + storeStaffId + ")");
+        }
+        if (punchDto.getStoreId() != null && !actualStoreId.equals(punchDto.getStoreId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "指定された店舗とスタッフの所属店舗が一致しません。(店舗ID: " + punchDto.getStoreId() + ")");
+        }
+        punchDto.setStoreId(actualStoreId);
 
         AttendanceDto active = attendanceMapper.findActiveAttendance(storeStaffId);
 
@@ -118,8 +138,22 @@ public class AttendanceService {
     }
 
     private AttendanceDto handleClockOut(LocalDateTime now, AttendanceDto active) {
-        if (active == null || !"WORKING".equals(active.getAttendanceStatus())) {
-            throw new IllegalStateException("勤務中のみ退勤打刻が可能です。(休憩中の場合は先に休憩を終了してください)");
+        if (active == null || !("WORKING".equals(active.getAttendanceStatus())
+                || "ON_BREAK".equals(active.getAttendanceStatus()))) {
+            throw new IllegalStateException("勤務中または休憩中のみ退勤を登録できます。");
+        }
+
+        // DEFECT-D3-06: 該当勤務日の給与確定済みの場合は退勤打刻を遮断
+        LocalDate workDate = active.getWorkDate() != null ? active.getWorkDate() : active.getClockInAt().toLocalDate();
+        if (attendanceMapper.isPayrollConfirmedForDate(active.getStoreStaffId(), workDate)) {
+            throw new IllegalStateException("指定された勤務日 (" + workDate + ") は既に給与が確定されているため、退勤できません。");
+        }
+
+        if ("ON_BREAK".equals(active.getAttendanceStatus())) {
+            if (active.getBreakStartAt() == null) {
+                throw new IllegalStateException("休憩開始時刻を確認できないため、退勤を登録できません。");
+            }
+            handleBreakEnd(now, active);
         }
 
         // 休憩区間一覧の取得
@@ -148,6 +182,13 @@ public class AttendanceService {
     }
 
     public AttendanceDto getActiveAttendance(Long storeStaffId) {
+        if (storeStaffId == null) {
+            throw new IllegalArgumentException("店舗スタッフIDは必須です。");
+        }
+        Long actualStoreId = attendanceMapper.findStoreIdByStaffId(storeStaffId);
+        if (actualStoreId == null) {
+            throw new IllegalArgumentException("存在しないスタッフです。(ID: " + storeStaffId + ")");
+        }
         return attendanceMapper.findActiveAttendance(storeStaffId);
     }
 
@@ -156,11 +197,31 @@ public class AttendanceService {
      */
     @Transactional
     public Long requestModification(AttendanceModRequestDto requestDto) {
+        if (requestDto == null) {
+            throw new IllegalArgumentException("勤怠修正申請DTOは必須です。");
+        }
         Long storeStaffId = requestDto.getStoreStaffId();
+        if (storeStaffId == null) {
+            throw new IllegalArgumentException("店舗スタッフIDは必須です。");
+        }
         LocalDate workDate = requestDto.getWorkDate();
+        if (workDate == null) {
+            throw new IllegalArgumentException("勤務基準日は必須です。");
+        }
 
         // 排他制御: 悲観的ロックの確保
         attendanceMapper.lockStoreStaffForUpdate(storeStaffId);
+
+        // SEC-02: 店舗所属・テナント境界検証 (IDOR防御)
+        Long actualStoreId = attendanceMapper.findStoreIdByStaffId(storeStaffId);
+        if (actualStoreId == null) {
+            throw new IllegalArgumentException("存在しないスタッフです。(ID: " + storeStaffId + ")");
+        }
+        if (requestDto.getStoreId() != null && !actualStoreId.equals(requestDto.getStoreId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "指定された店舗とスタッフの所属店舗が一致しません。(店舗ID: " + requestDto.getStoreId() + ")");
+        }
+        requestDto.setStoreId(actualStoreId);
 
         // 該当勤務日の給与が確定済の場合は修正申請を遮断
         if (attendanceMapper.isPayrollConfirmedForDate(storeStaffId, workDate)) {
@@ -179,12 +240,27 @@ public class AttendanceService {
         AttendanceDto original = null;
         if (requestDto.getAttendanceId() != null) {
             original = attendanceMapper.findById(requestDto.getAttendanceId());
-            if (original != null) {
-                requestDto.setBeforeClockInAt(original.getClockInAt());
-                requestDto.setBeforeClockOutAt(original.getClockOutAt());
-                requestDto.setBeforeBreakMinutes(original.getTotalBreakMinutes());
-                requestDto.setStoreId(original.getStoreId());
+            if (original == null) {
+                throw new IllegalArgumentException("指定された勤怠レコードが存在しません。(ID: " + requestDto.getAttendanceId() + ")");
             }
+            // DEFECT-D3-04: IDOR・テナント境界保護および改ざん防止検証
+            if (!original.getStoreStaffId().equals(storeStaffId)) {
+                throw new org.springframework.security.access.AccessDeniedException("他スタッフの勤怠レコードに対する修正申請はできません。");
+            }
+            if (requestDto.getStoreId() != null && !original.getStoreId().equals(requestDto.getStoreId())) {
+                throw new org.springframework.security.access.AccessDeniedException("所属店舗と異なる店舗の勤怠レコードに対する修正申請はできません。");
+            }
+            LocalDate origWorkDate = original.getWorkDate() != null ? original.getWorkDate() : original.getClockInAt().toLocalDate();
+            if (!origWorkDate.equals(workDate)) {
+                throw new IllegalArgumentException("申請対象の勤務日と勤怠レコードの日付が一致しません。");
+            }
+            if (attendanceMapper.isPayrollConfirmedForDate(original.getStoreStaffId(), origWorkDate)) {
+                throw new IllegalStateException("修正対象の勤務日は既に給与が確定されているため、修正申請できません。");
+            }
+            requestDto.setBeforeClockInAt(original.getClockInAt());
+            requestDto.setBeforeClockOutAt(original.getClockOutAt());
+            requestDto.setBeforeBreakMinutes(original.getTotalBreakMinutes());
+            requestDto.setStoreId(original.getStoreId());
         }
 
         if (requestDto.getStoreId() == null) {
@@ -255,6 +331,15 @@ public class AttendanceService {
         // 排他制御: 悲観的ロックの確保
         attendanceMapper.lockStoreStaffForUpdate(req.getStoreStaffId());
 
+        // DEFECT-D3-01: ロック獲得後に最新エンティティを再取得しTOCTOU競合を完全遮断
+        req = attendanceMapper.findModRequestById(modRequestId);
+        if (req == null) {
+            throw new IllegalArgumentException("存在しない修正申請です。(ID: " + modRequestId + ")");
+        }
+        if (!"PENDING".equals(req.getApprovalStatus())) {
+            throw new IllegalStateException("既に処理された申請です。(状態: " + req.getApprovalStatus() + ")");
+        }
+
         // 該当勤務日の給与が確定済の場合は承認不可
         if (attendanceMapper.isPayrollConfirmedForDate(req.getStoreStaffId(), req.getWorkDate())) {
             throw new IllegalStateException("指定された勤務日は既に給与が確定されているため、承認できません。");
@@ -292,6 +377,14 @@ public class AttendanceService {
             // 既存勤怠の更新
             AttendanceDto att = attendanceMapper.findById(req.getAttendanceId());
             if (att != null) {
+                // DEFECT-D3-05: 給与確定済・テナント境界の二重防御
+                LocalDate attWorkDate = att.getWorkDate() != null ? att.getWorkDate() : att.getClockInAt().toLocalDate();
+                if (attendanceMapper.isPayrollConfirmedForDate(att.getStoreStaffId(), attWorkDate)) {
+                    throw new IllegalStateException("更新対象の勤務日は既に給与が確定されているため、反映できません。");
+                }
+                if (!att.getStoreStaffId().equals(req.getStoreStaffId()) || !att.getStoreId().equals(req.getStoreId())) {
+                    throw new IllegalStateException("申請情報と更新対象の勤怠レコードが整合しません。");
+                }
                 att.setClockInAt(req.getRequestedClockInAt());
                 att.setClockOutAt(req.getRequestedClockOutAt());
                 att.setTotalBreakMinutes(Math.max(totalBreakMin, calc.totalBreakMinutes()));
@@ -342,6 +435,14 @@ public class AttendanceService {
      */
     @Transactional
     public AttendanceDto forceCloseAttendance(Long attendanceId, Long reviewerId, String adminReason) {
+        return forceCloseAttendance(attendanceId, reviewerId, adminReason, null);
+    }
+
+    /**
+     * 未退勤・未処理勤怠の管理者強制締めAPI（時刻指定オーバーロード）
+     */
+    @Transactional
+    public AttendanceDto forceCloseAttendance(Long attendanceId, Long reviewerId, String adminReason, LocalDateTime forcedClockOutAt) {
         // 1. ノンロッキングで staffId を事前取得
         AttendanceDto preCheck = attendanceMapper.findById(attendanceId);
         if (preCheck == null) {
@@ -357,25 +458,57 @@ public class AttendanceService {
             throw new IllegalArgumentException("存在しない勤怠データです。(ID: " + attendanceId + ")");
         }
 
+        // DEFECT-D3-02: マルチテナント境界保護 (IDOR防御)
+        Long ownerStoreId = memberMapper.findStoreIdByOwnerMemberId(reviewerId);
+        if (ownerStoreId == null || !ownerStoreId.equals(att.getStoreId())) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "対象店舗の勤怠を管理する権限がありません。(店舗ID: " + att.getStoreId() + ")");
+        }
+
         if ("COMPLETED".equals(att.getAttendanceStatus())) {
             return att; // 既に完了済みの場合は冪等に返却
         }
 
+        // DEFECT-D3-06: 該当勤務日の給与確定済みの場合は強制締めを遮断
+        LocalDate workDate = att.getWorkDate() != null ? att.getWorkDate() : att.getClockInAt().toLocalDate();
+        if (attendanceMapper.isPayrollConfirmedForDate(att.getStoreStaffId(), workDate)) {
+            throw new IllegalStateException("指定された勤務日 (" + workDate + ") は既に給与が確定されているため、強制締めできません。");
+        }
+
         LocalDateTime now = LocalDateTime.now();
+        // DEFECT-D3-03: ゴースト打刻（退勤忘れ）の最大拘束時間（16時間）上限キャッピング
+        LocalDateTime effectiveClockOut;
+        if (forcedClockOutAt != null) {
+            if (forcedClockOutAt.isBefore(att.getClockInAt())) {
+                throw new IllegalArgumentException("強制退勤時刻は出勤時刻より後である必要があります。");
+            }
+            if (forcedClockOutAt.isAfter(att.getClockInAt().plusHours(16))) {
+                throw new IllegalArgumentException("1日の最大拘束時間（16時間）を超える退勤時刻は指定できません。");
+            }
+            effectiveClockOut = forcedClockOutAt;
+        } else {
+            LocalDateTime maxCap = att.getClockInAt().plusHours(16);
+            effectiveClockOut = now.isAfter(maxCap) ? maxCap : now;
+        }
+
         // 休憩中の未終了休憩をクローズ
         if ("ON_BREAK".equals(att.getAttendanceStatus()) && att.getBreakStartAt() != null) {
-            int breakDuration = Math.max(0, Math.toIntExact(Duration.between(att.getBreakStartAt(), now).toMinutes()));
-            AttendanceBreakDto breakDto = new AttendanceBreakDto(att.getBreakStartAt(), now, breakDuration);
+            LocalDateTime breakEnd = effectiveClockOut.isBefore(now) ? effectiveClockOut : now;
+            if (breakEnd.isBefore(att.getBreakStartAt())) {
+                breakEnd = att.getBreakStartAt();
+            }
+            int breakDuration = Math.max(0, Math.toIntExact(Duration.between(att.getBreakStartAt(), breakEnd).toMinutes()));
+            AttendanceBreakDto breakDto = new AttendanceBreakDto(att.getBreakStartAt(), breakEnd, breakDuration);
             breakDto.setAttendanceId(att.getAttendanceId());
             attendanceMapper.insertBreak(breakDto);
             att.setBreakStartAt(null);
-            att.setBreakEndAt(now);
+            att.setBreakEndAt(breakEnd);
             att.setTotalBreakMinutes(att.getTotalBreakMinutes() + breakDuration);
         }
 
-        // 退勤打刻漏れの場合は現在時刻で強制クローズ
+        // 退勤打刻漏れの場合は上限適用時刻で強制クローズ
         if (att.getClockOutAt() == null) {
-            att.setClockOutAt(now);
+            att.setClockOutAt(effectiveClockOut);
         }
 
         List<AttendanceBreakDto> breakEntities = attendanceMapper.findBreaksByAttendanceId(attendanceId);

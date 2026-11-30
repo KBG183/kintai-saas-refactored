@@ -11,21 +11,25 @@
 
 ---
 
-## 1. 統一多層ハイブリッド検証アーキテクチャ（2-Track Verification Architecture）
-本プロジェクトは単一障害点および特定モデルへの依存を排除し、決定論的静的解析と多重AIによる厳格なFail-Closedパイプラインを運用する:
+## 1. 統一多層ハイブリッド検証アーキテクチャ（2-Track & Cross-Role Mode）
+本プロジェクトは単一障害点および特定モデルへの依存を排除し、決定論的静的解析と多重AIによる厳格なFail-Closedパイプラインを運用する。また、自己実装の自己監査によるバイアスを排除するため、実装担当に応じた交差監査モード（Mode 1 / Mode 2）をサポートする：
 
+- **運用モード（Cross-Role Operation Modes）**:
+  - **Mode 1（標準・Antigravity主導）**: 実装者＝Antigravity / L2・L3監査陣＝`Qwen 27B + Claude + Codex`
+  - **Mode 2（Codex主導）**: 実装者＝OpenAI Codex / L2・L3監査陣＝`Qwen 27B + Claude + Antigravity`（Codexは監査から除外され自己監査を防止）
 - **L0: 決定論的ゲート（`./gradlew check`）**:
   - 費用0円の高速Fail-Fastゲート。
   - コンパイル検証、JUnit 5単体/統合テスト、ArchUnit（給与・サービス層の浮動小数点型禁止、レイヤ分離規則）、MyBatis SQLインジェクション静的検知（`${}`禁止）、Zero-Korean検証を包括実行。
 - **L1: 日常インナーループ（ローカル Qwen 27B 単独・規則別狭小プロンプト）**:
-  - コスト0円。開発作業中の即時フィードバック専用（アドバイザリ）。
+  - コスト0円。開発作業中の即時フィードバック専用（アドバイザリ）。`run_kintai_pipeline.ps1 -Track L1` または `audit_with_hermes.ps1` で反復実行。
   - IDOR有無、ロック獲得順序、37条端数処理など、単一ルールに特化した狭小プロンプトで高速反復スキャン。
-- **L2: マスタアウターゲート3者完全並行（Start-Job Fan-out: Qwen 27B + Claude Sonnet 5.5 + OpenAI Codex）**:
-  - スプリント締め時または検証時にdiff全域を3者完全並行で同時起動（所要時間を従来の約2分30秒から約30〜60秒へ短縮）。
+- **L2: マスタアウターゲート順次並行（Sequential Circuit Breaker & Start-Job Fan-out）**:
+  - スプリント締め時または検証時に実行（`-Track L2` または `ALL`）。
+  - L1（Qwen 27B）の検証済みPASSを事前条件とし、Qwenで欠陥検知時はクラウド呼出を直ちに遮断。PASS確認後にMode 1では `Claude + Codex`、Mode 2では `Claude + Antigravity` を並行起動。
   - 各モデルは独立して `git diff` を検証し、全Findingを構造化JSON `[ファイル:行, 主張, 失敗シナリオ(入力値→不正結果)]` で出力。
 - **L3: 実証引用・相互反証および失敗テスト機械再現（Proof-First & Cross-Rebuttal）**:
   - 最優先証拠: 指摘された失敗シナリオを失敗するJUnit 5テストに変換し `./gradlew check` で機械再現。再現されない空論は即時却下。
-  - 相互反証: Claudeの指摘はCodexがコードに基づき反証を試み、Codexの指摘はClaudeが反証を試みる。反証不能な指摘のみ真の欠陥と判定し、見解不一致時のみ人間にエスカレーション。
+  - 相互反証: 各モデルの指摘をコードに基づき反証し、反証不能な指摘のみ真の欠陥と判定。見解不一致時のみ人間にエスカレーション。
 - **L4: Fail-Closed判定および監査台帳保存**:
   - 未解決のP0/P1重大欠陥が存在する場合、ビルドを非ゼロ終了コードで遮断（Fail-Closed）。
   - 全検証ログを `audit/runs/` 配下に領収書として永続化。
@@ -64,7 +68,7 @@ flowchart LR
 |:---:|:---:|---|---|
 | **Day 1** | **完了** | `main`（ベースライン） | 労働基準法第37条計算エンジン統合、5層ハイブリッド検証環境およびArchUnitゲート構築 |
 | **Day 2** | **完了** | `feature/auth-security` | Spring Security 6 セッション認証、RBAC権限分離、IDOR防御、9大欠陥全数是正 |
-| **Day 3** | 待機 | `feature/attendance-punch` | 4打刻ステートマシン、非同期UI連携、ゴースト打刻締め処理 |
+| **Day 3** | **完了** | `feature/attendance-punch` | 4打刻ステートマシン、非同期UI連携、ゴースト打刻締め処理、IDOR多重防御 |
 | **Day 4** | 待機 | `feature/shift-request` | FullCalendar連携 希望勤務シフト申請、最大16時間拘束バリデーション |
 | **Day 5** | 待機 | `feature/shift-confirm` | 店舗管理者シフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** 同時実行制御 |
 | **Day 6** | 待機 | `feature/labor-calc-engine` | **日本労働基準法第37条 6段階法定割増精密計算エンジン** |

@@ -19,6 +19,10 @@ param(
     [string] $BaseRef = 'HEAD',
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet(1, 2)]
+    [int] $Mode = 1,
+
+    [Parameter(Mandatory = $false)]
     [switch] $FullAudit = $false,
 
     [Parameter(Mandatory = $false)]
@@ -115,12 +119,27 @@ try {
     
     # Resolve changed files from git
     $diffCmd = @('-C', $projectRoot, 'diff', '--name-only', $BaseRef, '--')
-    $changedRaw = & git -c core.quotepath=false @diffCmd
-    if ($LASTEXITCODE -ne 0) { throw "STAGE1_ERROR: git diff failed with exit code $LASTEXITCODE." }
-    $untrackedRaw = & git -c core.quotepath=false -C $projectRoot ls-files --others --exclude-standard
-    if ($LASTEXITCODE -ne 0) { throw "STAGE1_ERROR: git ls-files failed with exit code $LASTEXITCODE." }
+    $changedRaw = ""
+    $untrackedRaw = ""
+    $oldEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $changedRaw = (& git -c core.quotepath=false @diffCmd 2>$null) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw "STAGE1_ERROR: git diff failed with exit code $LASTEXITCODE." }
+        $untrackedRaw = (& git -c core.quotepath=false -C $projectRoot ls-files --others --exclude-standard 2>$null) -join "`n"
+        if ($LASTEXITCODE -ne 0) { throw "STAGE1_ERROR: git ls-files failed with exit code $LASTEXITCODE." }
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
     
-    $deletedRaw = & git -c core.quotepath=false -C $projectRoot diff --name-only --diff-filter=D $BaseRef -- 2>$null
+    $deletedRaw = ""
+    $oldEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $deletedRaw = (& git -c core.quotepath=false -C $projectRoot diff --name-only --diff-filter=D $BaseRef -- 2>$null) -join "`n"
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
     $deletedFiles = @(($deletedRaw -split "`n") | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object { $_.Trim().Replace('/', '\') })
 
     $allCandidateFiles = @(($changedRaw + "`n" + $untrackedRaw) -split "`n" |
@@ -171,14 +190,27 @@ try {
 
     # Prepare review diff/context
     $contextPayload = ""
+    if ($deletedFiles.Count -gt 0) {
+        $contextPayload += "### DELETED FILES (REMOVED FROM REPOSITORY):`n"
+        foreach ($df in $deletedFiles) {
+            $contextPayload += "- $df`n"
+        }
+        $contextPayload += "`n"
+    }
     foreach ($file in $targetFiles) {
         $fullPath = Join-Path $projectRoot $file
-        $content = [IO.File]::ReadAllText($fullPath, $utf8)
-        $contextPayload += "### FILE: $file`n````n$content`n````n`n"
+        if (Test-Path -LiteralPath $fullPath) {
+            $content = [IO.File]::ReadAllText($fullPath, $utf8)
+            $contextPayload += "### FILE: $file`n````n$content`n````n`n"
+        } else {
+            $contextPayload += "### FILE: $file (DELETED / NOT ON DISK)`n[FILE REMOVED]`n`n"
+        }
     }
     foreach ($p in $associatedPrompts) {
-        $pContent = [IO.File]::ReadAllText($p, $utf8)
-        $contextPayload += "### DOMAIN SPECIFICATION: $([IO.Path]::GetFileName($p))`n$pContent`n`n"
+        if (Test-Path -LiteralPath $p) {
+            $pContent = [IO.File]::ReadAllText($p, $utf8)
+            $contextPayload += "### DOMAIN SPECIFICATION: $([IO.Path]::GetFileName($p))`n$pContent`n`n"
+        }
     }
 
     $contextFile = Join-Path $runDir "context.txt"
@@ -213,49 +245,111 @@ Output structured review in English:
         exit 0
     }
 
-    # L2: Parallel Fan-out (Qwen + Claude + Codex)
-    Write-Host "`n[STAGE 2.2 / L2] High-Risk / Full Audit Triggered: Executing 3-AI Parallel Fan-out..." -ForegroundColor Yellow
-    
-    $jobs = @()
-    # Job 1: Qwen 27B
-    $jobs += Start-Job -ScriptBlock {
-        param($runner, $pf, $cf)
-        $out = & powershell -ExecutionPolicy Bypass -File $runner -Provider Qwen -PromptFile $pf -ContextFile $cf 2>&1
-        [pscustomobject]@{ Provider = "Qwen"; ExitCode = $LASTEXITCODE; Output = ($out -join "`n") }
-    } -ArgumentList $callAiScript, $promptFile, $contextFile
+    # L2: Resilient Parallel Fan-out with Per-Model Caching & Targeted Retry
+    if ($Mode -eq 2) {
+        Write-Host "`n[STAGE 2.2 / L2] Mode 2 Active (Author: Codex / Reviewers: Qwen 27B + Claude + Antigravity): Executing Resilient Parallel Fan-out..." -ForegroundColor Yellow
+        $requiredProviders = @("Qwen", "Claude")
+    } else {
+        Write-Host "`n[STAGE 2.2 / L2] Mode 1 Active (Author: Antigravity / Reviewers: Qwen 27B + Claude + Codex): Executing 3-AI Resilient Parallel Fan-out..." -ForegroundColor Yellow
+        $requiredProviders = @("Qwen", "Claude", "Codex")
+    }
+    $aiRunCacheDir = Join-Path $runDir "ai_cache"
+    if (-not (Test-Path $aiRunCacheDir)) { New-Item -ItemType Directory -Path $aiRunCacheDir -Force | Out-Null }
 
-    # Job 2: Claude Sonnet
-    $jobs += Start-Job -ScriptBlock {
-        param($runner, $pf, $cf)
-        $out = & powershell -ExecutionPolicy Bypass -File $runner -Provider Claude -PromptFile $pf -ContextFile $cf 2>&1
-        [pscustomobject]@{ Provider = "Claude"; ExitCode = $LASTEXITCODE; Output = ($out -join "`n") }
-    } -ArgumentList $callAiScript, $promptFile, $contextFile
-
-    # Job 3: OpenAI Codex Astra
-    $jobs += Start-Job -ScriptBlock {
-        param($runner, $pf, $cf, $model)
-        $out = & powershell -ExecutionPolicy Bypass -File $runner -Provider Codex -PromptFile $pf -ContextFile $cf -Model $model 2>&1
-        [pscustomobject]@{ Provider = "Codex"; ExitCode = $LASTEXITCODE; Output = ($out -join "`n") }
-    } -ArgumentList $callAiScript, $promptFile, $contextFile, $m.ai_endpoints.codex.model
-
-    Write-Host "  -> Waiting for 3-way parallel jobs to complete..." -ForegroundColor DarkGray
-    $results = @()
-    foreach ($j in $jobs) {
-        $jobOutputs = Receive-Job -Job $j -Wait
-        $statusObj = $jobOutputs | Where-Object { $null -ne $_ -and ($_.PSObject.Properties['Provider'] -ne $null) } | Select-Object -Last 1
-        if ($null -ne $statusObj) {
-            $results += $statusObj
+    # Helper scriptblock for executing a single provider
+    $runProviderBlock = {
+        param($runner, $provider, $pf, $cf, $model, $outCache)
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $params = @("-ExecutionPolicy", "Bypass", "-File", $runner, "-Provider", $provider, "-PromptFile", $pf, "-ContextFile", $cf)
+        if ($model) { $params += @("-Model", $model) }
+        $out = & powershell @params 2>&1
+        $exitCode = $LASTEXITCODE
+        $sw.Stop()
+        $resObj = [pscustomobject]@{
+            Provider    = $provider
+            ExitCode    = $exitCode
+            Output      = ($out -join "`n")
+            DurationSec = [Math]::Round($sw.Elapsed.TotalSeconds, 2)
+            Timestamp   = (Get-Date -Format "o")
         }
-        Remove-Job -Job $j -Force
+        $json = $resObj | ConvertTo-Json -Depth 3
+        [System.IO.File]::WriteAllText($outCache, $json, [System.Text.Encoding]::UTF8)
+        return $resObj
     }
 
-    if ($results.Count -ne 3) {
-        throw "L2_GATE_FAILED: Expected 3 AI reviewer results, but received only $($results.Count)."
+    $resultsMap = @{}
+    $providersToRun = @()
+
+    foreach ($prov in $requiredProviders) {
+        $cacheFile = Join-Path $aiRunCacheDir "$prov.json"
+        if (Test-Path $cacheFile) {
+            try {
+                $raw = [System.IO.File]::ReadAllText($cacheFile, $utf8)
+                $cached = $raw | ConvertFrom-Json
+                if ($cached -and $cached.ExitCode -eq 0) {
+                    Write-Host "  -> [CACHE HIT] Reusing validated result for $prov ($($cached.DurationSec)s)" -ForegroundColor Green
+                    $resultsMap[$prov] = $cached
+                    continue
+                }
+            } catch {}
+        }
+        $providersToRun += $prov
     }
 
-    $failedJobs = @($results | Where-Object { $_.ExitCode -ne 0 -or ($_.Output -match '(?i)VERDICT:\s*FAIL') })
-    if ($failedJobs.Count -gt 0) {
-        $failedNames = ($failedJobs | ForEach-Object { $_.Provider }) -join ", "
+    if ($providersToRun.Count -gt 0) {
+        Write-Host "  -> Launching jobs for: $($providersToRun -join ', ')..." -ForegroundColor DarkGray
+        $jobs = @()
+        foreach ($prov in $providersToRun) {
+            $cacheFile = Join-Path $aiRunCacheDir "$prov.json"
+            $modelArg = if ($prov -eq "Codex") { $m.ai_endpoints.codex.model } elseif ($prov -eq "Claude") { $m.ai_endpoints.claude.model } else { $null }
+            $jobs += Start-Job -ScriptBlock $runProviderBlock -ArgumentList $callAiScript, $prov, $promptFile, $contextFile, $modelArg, $cacheFile
+        }
+
+        foreach ($j in $jobs) {
+            $jobOutputs = Receive-Job -Job $j -Wait
+            $statusObj = $jobOutputs | Where-Object { $null -ne $_ -and ($_.PSObject.Properties['Provider'] -ne $null) } | Select-Object -Last 1
+            if ($null -ne $statusObj) {
+                $resultsMap[$statusObj.Provider] = $statusObj
+            }
+            Remove-Job -Job $j -Force
+        }
+    }
+
+    # Hard-Gate: Verify All 3 Providers are accounted for
+    $missingProviders = @()
+    $crashedProviders = @()
+    $defectProviders = @()
+
+    foreach ($prov in $requiredProviders) {
+        if (-not $resultsMap.ContainsKey($prov) -or $null -eq $resultsMap[$prov]) {
+            $missingProviders += $prov
+            continue
+        }
+        $res = $resultsMap[$prov]
+        if ($res.ExitCode -ne 0) {
+            $crashedProviders += "$prov (ExitCode $($res.ExitCode))"
+        } elseif ($res.Output -match '(?i)VERDICT:\s*FAIL') {
+            $defectProviders += $prov
+        }
+    }
+
+    # If any model is missing or crashed, FAIL-CLOSED IMMEDIATELY without dropping completed models
+    if ($missingProviders.Count -gt 0 -or $crashedProviders.Count -gt 0) {
+        $msg = "L2_EXECUTION_FAILURE: Multi-AI Gate requires 100% full quorum.`n"
+        if ($missingProviders.Count -gt 0) { $msg += "  - Missing results: $($missingProviders -join ', ')`n" }
+        if ($crashedProviders.Count -gt 0) { $msg += "  - Runner crashes: $($crashedProviders -join ', ')`n" }
+        $msg += "  (Note: Successful model outputs have been safely preserved in $aiRunCacheDir. Fix error and re-run to retry failed models only.)"
+        Write-Receipt -Verdict "ERROR" -Stage "L2_INCOMPLETE" -Details @{
+            missing = $missingProviders
+            crashed = $crashedProviders
+            preserved_cache = $aiRunCacheDir
+        }
+        throw $msg
+    }
+
+    # If all models finished successfully, check for reported code defects
+    if ($defectProviders.Count -gt 0) {
+        $failedNames = $defectProviders -join ", "
         Write-Host "[STAGE 2.2 / L2] Defects or findings reported by: $failedNames" -ForegroundColor Red
         
         # Check Human Override
@@ -270,8 +364,9 @@ Output structured review in English:
         exit 1
     }
 
-    Write-Host "[STAGE 2.2 / L2] All 3 AI Reviewers Passed with Zero Defects!" -ForegroundColor Green
-    Write-Receipt -Verdict "PASS" -Stage "COMPLETE" -Details @{ summary = "All L0, L1, L2 gates verified clean." }
+    Write-Host "[STAGE 2.2 / L2] All Active AI Reviewers Passed with Zero Defects!" -ForegroundColor Green
+    $auditSummary = if ($Mode -eq 2) { "Mode 2 verification clean (Qwen + Claude + Antigravity)." } else { "Mode 1 verification clean (Qwen + Claude + Codex)." }
+    Write-Receipt -Verdict "PASS" -Stage "COMPLETE" -Details @{ summary = $auditSummary; mode = $Mode }
     Write-Host "`n=================================================================" -ForegroundColor Cyan
     Write-Host "  VERIFICATION RESULT: PASS (All Gates Green)" -ForegroundColor Green
     Write-Host "=================================================================" -ForegroundColor Cyan

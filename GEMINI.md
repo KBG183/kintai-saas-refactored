@@ -6,14 +6,10 @@
 ---
 
 ## 1. 目的および5層ハイブリッド検証アーキテクチャ
-本規約は、プロジェクトにおけるコード品質および労務計算の整合性を担保するための最上位基準である。特定AIモデルへの依存や単一障害点を防ぐため、`AGENTS.md` で定義された2-Track（L0~L4）Fail-Closed検証体制を維持する：
+本規約は、プロジェクトにおけるコード品質および労務計算の整合性を担保するための最上位基準である。特定AIモデルへの依存や単一障害点、自己監査バイアスを防ぐため、`AGENTS.md` で定義された2-Track（L0~L4）および交差運用モード（Mode 1: Antigravity主導 / Mode 2: Codex主導）Fail-Closed検証体制を維持する：
 - **Stage 1: 決定論的ゲート (`./gradlew check`)**: コンパイル検証、JUnit 5単体・統合テスト、ArchUnit（給与・サービス層の浮動小数点型禁止、レイヤ分離）、MyBatis `${}` SQLインジェクション静的検知、Zero-Korean検証を実行する。
-- **Stage 2 & 3: 3者独立並行アウターゲート (Parallel Fan-out)**:
-  `Start-Job` により以下の3つのモデルを完全並行（Fan-out）で同時起動し、全体の実行時間を約30秒〜1分以内に短縮する：
-  1. **ローカルファネルスクリーニング (`qwen3.8:27b`)**: 自社GPU（RTX 5070 Ti）上のOllama環境で、IDOR・悲観的ロック順序等の規則別高速スキャンを実施。
-  2. **Anthropic Claude Sonnet 5.5**: 日本労働基準法第37条の割増率・50銭端数処理・例外分岐の推論監査。
-  3. **OpenAI Codex CLI**: Spring Boot 4 / MyBatisアーキテクチャ、悲観的ロック（`SELECT ... FOR UPDATE`）、IDOR防御の監査。
-  - 全Findingは `[ファイル:行, 主張, 失敗シナリオ(入力値→不正結果)]` を含む構造化JSON出力を必須とする。
+- **Stage 2: ローカルファネルおよび順次回路遮断（L1インナーループ: `qwen3.8:27b`）**: 自社GPU（RTX 5070 Ti）環境で規則別高速スキャンを実施。欠陥検知時または異常終了時は、課金API保護のためクラウドAI実行を直ちに遮断（Fail-Fast）する。
+- **Stage 3: 独立並行アウターゲート（L2マスター検証: Claude Sonnet 5.5 + Codex CLI）**: Stage 2の検証済みPASSを確認後、労働基準法第37条および並行処理・IDORの深層クロス監査を並行実行する。
 - **Stage 4: 実証引用・相互反証および失敗テスト機械再現 (Proof-First & Test Rebuttal)**: 監査レポート内の `[相対パス:行番号]` 引用と実コードの照合を行う。さらに指摘された失敗シナリオを失敗するJUnit 5テストに変換して `./gradlew check` で機械再現し、モデル間相互反証（Claudeの指摘をCodexが検証、Codexの指摘をClaudeが検証）で不一致となった案件のみユーザーにエスカレーションする。
 - **Stage 5: Fail-Closed判定および監査台帳保存**: 未解決のP0/P1重大欠陥またはパース不整合を検知した場合、パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を非ゼロ終了コードで遮断し、`audit/runs/` 配下に検証ログを保存する。緊急時または誤検知確定時は、明示的な `-HumanOverrideReason "<理由>"` パラメータが付与された場合のみ例外的にパス（PASS_WITH_OVERRIDE）を許可する。
 
@@ -28,8 +24,10 @@
 - **[認可・IDOR・SQL安全性]**: `tools/prompts/audit_idor_security.md`（勤怠・コントローラー・Security設定・`application*.yml`）
 ※ コアService、MyBatis XML、SQLファイル、Security設定、設定YAMLを含む差分は高リスクと判定し、必ずL2・L3検証へ自動昇格する。
 
-## 4. 変更権限およびコミット承認ワークフロー (Fail-Closed)
-読み取り、静的解析、`./gradlew check`、各AI監査は常時実行可能。外部CLIは無出力ストリーミングラッパー（`tools/scripts/call_codex.ps1` 等）経由で実行する。`git commit` および `git push` は日本語原文・韓国語対訳の事前提示後、ユーザーの明示的コミット指示を確認してから同期実行する。
+## 4. 変更権限、実行規律およびコミット承認ワークフロー (Fail-Closed)
+1. **[インナーループとアウターゲートの呼出規律]**: 実装中および欠陥修正反復フェーズでは、クラウド課金モデルを含むマスターパイプラインの全段実行を厳禁とし、コスト0円のローカル単独検証（`run_kintai_pipeline.ps1 -Track L1` または `audit_with_hermes.ps1`）および `./gradlew check` のみを反復して欠陥0件を先行達成する。マスターアウターゲート（`-Track L2` / `ALL`）は最終コミット直前に単1回（1-Shot）のみ実行する。
+2. **[変更実行権限]**: 読み取り、静的解析、`./gradlew check`、各AI監査は常時実行可能。外部CLIは無出力ストリーミングラッパー（`tools/scripts/call_codex.ps1` 等）経由で実行する。
+3. **[コミット・プッシュ承認]**: `git commit` および `git push` は日本語原文・韓国語対訳の事前提示後、ユーザーの明示的コミット指示を確認してから同期実行する。
 
 ## 5. 多言語ガバナンスおよびZero-Koreanゲート
 GitHub公開成果物（`src/`, `README.md`, `AGENTS.md`, `GEMINI.md`, `.github/`, `tools/prompts/`, `docs/`）は正統なビジネス日本語（JA）または標準英語を正本とする。コミット直前にステージング全ファイルおよびコミットメッセージの韓国語（`[\uAC00-\uD7A3]`）を機械的にスキャンし、検知時は即時中断する。韓国語作業メモは `*_KO*` 命名によりローカルへ隔離する。

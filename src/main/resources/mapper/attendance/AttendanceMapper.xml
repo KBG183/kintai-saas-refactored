@@ -149,6 +149,12 @@
         FOR UPDATE
     </select>
 
+    <select id="findStoreIdByStaffId" resultType="java.lang.Long">
+        SELECT store_id
+        FROM store_staff
+        WHERE store_staff_id = #{storeStaffId}
+    </select>
+
     <select id="findConfirmedShiftIdForDate" resultType="java.lang.Long">
         SELECT shift_id
         FROM shift_schedule

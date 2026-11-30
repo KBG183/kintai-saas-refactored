@@ -37,6 +37,9 @@ public interface AttendanceMapper {
     // 同時更新防止のための悲観的ロック (SELECT ... FOR UPDATE)
     void lockStoreStaffForUpdate(@Param("storeStaffId") Long storeStaffId);
 
+    // スタッフ所属店舗IDの検証取得 (IDOR・テナント境界保護)
+    Long findStoreIdByStaffId(@Param("storeStaffId") Long storeStaffId);
+
     Long findConfirmedShiftIdForDate(
             @Param("storeStaffId") Long storeStaffId,
             @Param("workDate") LocalDate workDate

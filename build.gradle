@@ -367,13 +367,13 @@ tasks.register('verifyDocumentParity') {
 			}
 		}
 
-		// 4. Completed Roadmap defects (Day 1, Day 2) must all exist in Dossier
+		// 4. Completed Roadmap defects (Day 1, Day 2, Day 3) must all exist in Dossier
 		def dossierJaRows = extractDossierLedgerRows(dossierJa)
 		def dossierJaIds = extractDefectIds(dossierJa)
 		def checkedJa = extractCheckedCount(roadmapJa)
 		roadmapJa.readLines('UTF-8').each { line ->
-			if (line =~ /-\s*\[x\]\s*\*\*(DEFECT-D[12]-[0-9]+)\*\*/) {
-				def id = (line =~ /DEFECT-D[12]-[0-9]+/)[0]
+			if (line =~ /-\s*\[x\]\s*\*\*(DEFECT-D[123]-[0-9]+)\*\*/) {
+				def id = (line =~ /DEFECT-D[123]-[0-9]+/)[0]
 				if (!dossierJaIds.contains(id)) {
 					def errMsg = "verifyDocumentParity FAIL: Completed defect '${id}' in roadmap is missing from technical_audit_dossier.md ledger!"
 					logGateFailure('verifyDocumentParity', errMsg)

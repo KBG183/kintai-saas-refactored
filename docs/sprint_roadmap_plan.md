@@ -13,7 +13,7 @@
 |:---:|:---:|---|---|---|
 | **Day 1** | **完了** | `main` (ベースライン) | プロジェクト2検証済みパッチ統合（確定給与上書き防御、労基法37条計算エンジン修正、単体テスト追加） | 設計・実装乖離の是正能力、多層AI監査による不具合早期摘発 |
 | **Day 2** | **完了** | `feature/auth-security` | Spring Security 6 セッション認証、RBAC（OWNER/STAFF）ロール制御、IDOR脆弱性防御、CSRF保護強化、9大欠陥全数是正 | 実務水準のWebセキュリティおよびマルチテナント境界保護 |
-| **Day 3** | 予定 | `feature/attendance-punch` | 4打刻（出勤・休憩開始・休憩終了・退勤）ステートマシン、非同期（Fetch）UI連動、未退勤デッドロック防止 | リアルタイム勤怠トランザクション処理と状態遷移バリデーション |
+| **Day 3** | **完了** | `feature/attendance-punch` | 4打刻（出勤・休憩開始・休憩終了・退勤）ステートマシン、非同期（Fetch）UI連動、未退勤デッドロック防止、IDOR多重防御 | リアルタイム勤怠トランザクション処理と状態遷移バリデーション |
 | **Day 4** | 予定 | `feature/shift-request` | FullCalendar連動 スタッフ希望シフト申請機能、最大16時間拘束バリデーション | 外部ライブラリカスタマイズと業務制約の実装力 |
 | **Day 5** | 予定 | `feature/shift-confirm` | 店長によるシフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** による同時更新遮断 | 高度な並行性制御とレースコンディション防御 |
 | **Day 6** | **先行反映・検証済** | `feature/labor-calc-engine` | **労働基準法第37条 6段階割増計算（深夜25%、時間外25%、重複50%、休日35%、休日深夜60%、月60h超25%追加）** | 現地労働法規に厳密準拠したコア金融・労務ドメイン構築力 |
@@ -60,9 +60,13 @@
 - [x] **DEFECT-D2-08**: `SecurityConfig.java` - 静的リソース（CSS/JS/Images）に対する無認証アクセス許可パターンの過不足検証と厳密化。
 - [x] **DEFECT-D2-09**: `ShiftApiController.java` - スタッフAPIにおけるパス変数 `staffId` と認証セッション情報の照合（IDOR多重防御）の徹底。
 
-### [Day 3: 勤怠打刻・ステートマシン] `feature/attendance-punch`
-- [ ] **DEFECT-D3-01**: `AttendanceService.java:240, 251` - スタッフ悲観的ロック取得前の `PENDING` 状態検査によるTOCTOUレースコンディション防止（ロック取得後の再検証を義務化）。
-- [ ] **DEFECT-D3-02**: `AttendanceService.java:163, 181` - `forceCloseAttendance` における店舗所属検証（`storeId` 照合）の欠落によるIDOR脆弱性防御。
+### [Day 3: 勤怠打刻・ステートマシン] `feature/attendance-punch` (本日対象 6大欠陥全数是正完了)
+- [x] **DEFECT-D3-01**: `AttendanceService.java:275-283` - スタッフ悲観的ロック取得後の修正申請ステータス再検証および給与確定再検証によるTOCTOU競合防御。
+- [x] **DEFECT-D3-02**: `AttendanceService.java:442-447` - `forceCloseAttendance` における店舗所有権検証（`findStoreIdByOwnerMemberId`）の欠落によるIDOR脆弱性防御。
+- [x] **DEFECT-D3-03**: `AttendanceService.java:461-474` - 退勤打刻漏れ放置勤怠に対する最大拘束時間（16時間）キャッピングおよび不正深夜・残業手当過大計上防止。
+- [x] **DEFECT-D3-04**: `AttendanceService.java:225-245` - 勤怠修正申請における他スタッフ・他店舗 `attendanceId` 指定によるIDORおよび確定給与改ざん遮断。
+- [x] **DEFECT-D3-05**: `AttendanceService.java:358-365` - 勤怠修正承認時における更新対象勤怠の給与確定状態および所属店舗の二重検証ガード。
+- [x] **DEFECT-D3-06**: `AttendanceService.java:130-134, 453-457` - 給与確定済み勤務日に対する退勤打刻および管理者強制締めの完全遮断ガード。
 
 ### [Day 5: シフト確定・排他制御] `feature/shift-confirm`
 - [ ] **DEFECT-D5-01**: `ShiftService.java:82, 88` - `confirmShift` における悲観的ロック獲得後のシフトステータス再検証欠落の解消（確定済みシフトの上書き防止）。

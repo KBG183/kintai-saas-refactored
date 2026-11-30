@@ -1,0 +1,384 @@
+package com.example.kintai.domain.attendance.service;
+
+import com.example.kintai.domain.attendance.dto.AttendanceBreakDto;
+import com.example.kintai.domain.attendance.dto.AttendanceDto;
+import com.example.kintai.domain.attendance.dto.AttendanceModRequestDto;
+import com.example.kintai.domain.attendance.dto.AttendanceModResponseDto;
+import com.example.kintai.domain.attendance.dto.AttendanceModReviewDto;
+import com.example.kintai.domain.attendance.dto.AttendancePunchDto;
+import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
+import com.example.kintai.domain.member.mapper.MemberMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.security.access.AccessDeniedException;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 勤怠管理サービス（打刻ステートマシン・排他制御・IDOR防御）単体テスト
+ */
+class AttendanceServiceTest {
+
+    private static final Long STAFF = 11L;
+    private static final Long STORE = 21L;
+    private static final Long REVIEWER = 31L;
+    private static final Long ATTENDANCE = 41L;
+    private static final Long REQUEST = 51L;
+
+    private AttendanceMapper attendance;
+    private MemberMapper members;
+    private AttendanceService service;
+
+    @BeforeEach
+    void setUp() {
+        attendance = mock(AttendanceMapper.class);
+        members = mock(MemberMapper.class);
+        service = new AttendanceService(attendance, members);
+        when(attendance.findStoreIdByStaffId(STAFF)).thenReturn(STORE);
+    }
+
+    private AttendancePunchDto punch(String type) {
+        AttendancePunchDto dto = mock(AttendancePunchDto.class);
+        when(dto.getStoreStaffId()).thenReturn(STAFF);
+        when(dto.getStoreId()).thenReturn(STORE);
+        when(dto.getPunchType()).thenReturn(type);
+        return dto;
+    }
+
+    private AttendanceDto existing(String status) {
+        AttendanceDto dto = new AttendanceDto();
+        dto.setAttendanceId(ATTENDANCE);
+        dto.setStoreId(STORE);
+        dto.setStoreStaffId(STAFF);
+        dto.setClockInAt(LocalDateTime.now().minusHours(4));
+        dto.setTotalBreakMinutes(0);
+        dto.setAttendanceStatus(status);
+        return dto;
+    }
+
+    @Test
+    @DisplayName("出勤、休憩開始、休憩終了、退勤の順に勤務状態を更新できる")
+    void completesPunchSequence() {
+        AttendanceDto record = service.punch(punch("CLOCK_IN"));
+        assertEquals("WORKING", record.getAttendanceStatus());
+        verify(attendance).insertAttendance(record);
+
+        record.setAttendanceId(ATTENDANCE);
+        record.setClockInAt(LocalDateTime.now().minusHours(4));
+        when(attendance.findActiveAttendance(STAFF)).thenReturn(record);
+
+        assertEquals("ON_BREAK", service.punch(punch("BREAK_START")).getAttendanceStatus());
+        assertNotNull(record.getBreakStartAt());
+
+        record.setBreakStartAt(LocalDateTime.now().minusHours(3));
+        assertEquals("WORKING", service.punch(punch("BREAK_END")).getAttendanceStatus());
+        assertNull(record.getBreakStartAt());
+        assertNotNull(record.getBreakEndAt());
+
+        AttendanceBreakDto breakDto = new AttendanceBreakDto(
+                LocalDateTime.now().minusHours(3),
+                LocalDateTime.now().minusHours(2),
+                60
+        );
+        breakDto.setAttendanceId(ATTENDANCE);
+        when(attendance.findBreaksByAttendanceId(ATTENDANCE)).thenReturn(List.of(breakDto));
+
+        assertEquals("COMPLETED", service.punch(punch("CLOCK_OUT")).getAttendanceStatus());
+        assertNotNull(record.getClockOutAt());
+
+        var order = inOrder(attendance);
+        for (int i = 0; i < 4; i++) {
+            order.verify(attendance).lockStoreStaffForUpdate(STAFF);
+            order.verify(attendance).findActiveAttendance(STAFF);
+        }
+    }
+
+    @Test
+    @DisplayName("休憩中の退勤では最後の休憩を退勤時刻で終了して集計する")
+    void closesOpenBreakAtClockOut() {
+        AttendanceDto record = existing("ON_BREAK");
+        LocalDateTime start = LocalDateTime.now().minusMinutes(30);
+        record.setBreakStartAt(start);
+        when(attendance.findActiveAttendance(STAFF)).thenReturn(record);
+
+        List<AttendanceBreakDto> saved = new ArrayList<>();
+        doAnswer(call -> {
+            saved.add(call.getArgument(0));
+            return null;
+        }).when(attendance).insertBreak(any(AttendanceBreakDto.class));
+        when(attendance.findBreaksByAttendanceId(ATTENDANCE)).thenReturn(saved);
+
+        AttendanceDto result = service.punch(punch("CLOCK_OUT"));
+
+        assertEquals("COMPLETED", result.getAttendanceStatus());
+        assertEquals(1, saved.size());
+        assertEquals(start, saved.get(0).getBreakStartAt());
+        assertEquals(result.getClockOutAt(), saved.get(0).getBreakEndAt());
+        assertEquals(result.getClockOutAt(), result.getBreakEndAt());
+        assertNull(result.getBreakStartAt());
+        assertTrue(result.getTotalBreakMinutes() >= 30);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "NONE, BREAK_START", "NONE, BREAK_END", "NONE, CLOCK_OUT",
+            "WORKING, CLOCK_IN", "WORKING, BREAK_END",
+            "ON_BREAK, CLOCK_IN", "ON_BREAK, BREAK_START",
+            "COMPLETED, BREAK_START", "COMPLETED, BREAK_END", "COMPLETED, CLOCK_OUT"
+    })
+    @DisplayName("勤務状態と整合しない打刻では勤怠と休憩を更新しない")
+    void rejectsInvalidTransition(String status, String type) {
+        if (!"NONE".equals(status)) {
+            when(attendance.findActiveAttendance(STAFF)).thenReturn(existing(status));
+        }
+
+        assertThrows(IllegalStateException.class, () -> service.punch(punch(type)));
+
+        verify(attendance, never()).insertAttendance(any());
+        verify(attendance, never()).updateAttendance(any());
+        verify(attendance, never()).insertBreak(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"WORKING", "COMPLETED"})
+    @DisplayName("他店舗の所有者は未処理および締め済みの勤怠を強制締めできない（IDOR防御）")
+    void deniesForceCloseAcrossStores(String status) {
+        when(attendance.findById(ATTENDANCE)).thenReturn(existing(status));
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE + 1);
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.forceCloseAttendance(ATTENDANCE, REVIEWER, "退勤記録の確認"));
+
+        verify(attendance, never()).findBreaksByAttendanceId(anyLong());
+        verify(attendance, never()).insertBreak(any());
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
+    @DisplayName("所有店舗が登録されていない審査者は勤怠を強制締めできない")
+    void deniesForceCloseWithoutOwnedStore() {
+        when(attendance.findById(ATTENDANCE)).thenReturn(existing("WORKING"));
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(null);
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.forceCloseAttendance(ATTENDANCE, REVIEWER, "退勤記録の確認"));
+
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"APPROVED", "REJECTED"})
+    @DisplayName("ロック取得までに審査済みとなった申請は再処理しない（TOCTOU防護）")
+    void rejectsRequestReviewedWhileWaiting(String finalStatus) {
+        AttendanceModResponseDto pending = mock(AttendanceModResponseDto.class);
+        when(pending.getStoreStaffId()).thenReturn(STAFF);
+        when(pending.getStoreId()).thenReturn(STORE);
+        when(pending.getApprovalStatus()).thenReturn("PENDING");
+
+        AttendanceModResponseDto reviewed = mock(AttendanceModResponseDto.class);
+        when(reviewed.getStoreStaffId()).thenReturn(STAFF);
+        when(reviewed.getStoreId()).thenReturn(STORE);
+        when(reviewed.getApprovalStatus()).thenReturn(finalStatus);
+
+        when(attendance.findModRequestById(REQUEST)).thenReturn(pending, reviewed);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        AttendanceModReviewDto decision = mock(AttendanceModReviewDto.class);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.reviewModification(REQUEST, REVIEWER, decision));
+
+        var order = inOrder(attendance);
+        order.verify(attendance).findModRequestById(REQUEST);
+        order.verify(attendance).lockStoreStaffForUpdate(STAFF);
+        order.verify(attendance).findModRequestById(REQUEST);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"UNKNOWN"})
+    @DisplayName("未指定または未定義の打刻種別を受け付けない")
+    void rejectsUnknownPunchType(String type) {
+        assertThrows(IllegalArgumentException.class, () -> service.punch(punch(type)));
+        verify(attendance, never()).insertAttendance(any());
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
+    @DisplayName("給与確定済みの勤務日に対する退勤打刻は遮断される (DEFECT-D3-06)")
+    void rejectsClockOutWhenPayrollConfirmed() {
+        AttendanceDto record = existing("WORKING");
+        when(attendance.findActiveAttendance(STAFF)).thenReturn(record);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(true);
+
+        assertThrows(IllegalStateException.class, () -> service.punch(punch("CLOCK_OUT")));
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
+    @DisplayName("給与確定済みの勤務日に対する管理者強制締めは遮断される (DEFECT-D3-06)")
+    void rejectsForceCloseWhenPayrollConfirmed() {
+        when(attendance.findById(ATTENDANCE)).thenReturn(existing("WORKING"));
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(true);
+
+        assertThrows(IllegalStateException.class,
+                () -> service.forceCloseAttendance(ATTENDANCE, REVIEWER, "強制締め"));
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
+    @DisplayName("退勤打刻漏れの放置勤怠（ゴースト打刻）は出勤から最大16時間で強制クローズされる (DEFECT-D3-03)")
+    void capsGhostPunchDurationAt16Hours() {
+        AttendanceDto record = existing("WORKING");
+        LocalDateTime clockIn = LocalDateTime.now().minusDays(2);
+        record.setClockInAt(clockIn);
+        when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
+
+        AttendanceDto result = service.forceCloseAttendance(ATTENDANCE, REVIEWER, "退勤忘れ救済");
+
+        assertEquals("COMPLETED", result.getAttendanceStatus());
+        assertEquals(clockIn.plusHours(16), result.getClockOutAt());
+        verify(attendance).updateAttendance(record);
+    }
+
+    @Test
+    @DisplayName("管理者が指定した強制退勤時刻が16時間以内の場合はその時刻でクローズされる (DEFECT-D3-03)")
+    void allowsForcedClockOutWithExplicitTimeWithin16Hours() {
+        AttendanceDto record = existing("WORKING");
+        LocalDateTime clockIn = LocalDateTime.now().minusHours(8);
+        record.setClockInAt(clockIn);
+        LocalDateTime forcedTime = clockIn.plusHours(5);
+
+        when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
+
+        AttendanceDto result = service.forceCloseAttendance(ATTENDANCE, REVIEWER, "打刻修正", forcedTime);
+
+        assertEquals("COMPLETED", result.getAttendanceStatus());
+        assertEquals(forcedTime, result.getClockOutAt());
+    }
+
+    @Test
+    @DisplayName("管理者が指定した強制退勤時刻が16時間を超える場合または出勤前である場合は例外 (DEFECT-D3-03)")
+    void rejectsForcedClockOutExceeding16HoursOrBeforeClockIn() {
+        AttendanceDto record = existing("WORKING");
+        LocalDateTime clockIn = LocalDateTime.now().minusHours(20);
+        record.setClockInAt(clockIn);
+
+        when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+
+        // 出勤時刻より前
+        assertThrows(IllegalArgumentException.class,
+                () -> service.forceCloseAttendance(ATTENDANCE, REVIEWER, "理由", clockIn.minusHours(1)));
+
+        // 16時間超過
+        assertThrows(IllegalArgumentException.class,
+                () -> service.forceCloseAttendance(ATTENDANCE, REVIEWER, "理由", clockIn.plusHours(17)));
+    }
+
+    @Test
+    @DisplayName("他スタッフの勤怠レコードに対する修正申請は遮断される (DEFECT-D3-04)")
+    void rejectsModRequestForOtherStaff() {
+        AttendanceDto original = existing("COMPLETED");
+        original.setStoreStaffId(999L);
+        when(attendance.findById(ATTENDANCE)).thenReturn(original);
+
+        AttendanceModRequestDto req = new AttendanceModRequestDto();
+        req.setStoreStaffId(STAFF);
+        req.setStoreId(STORE);
+        req.setAttendanceId(ATTENDANCE);
+        req.setWorkDate(LocalDate.now());
+        req.setRequestedClockInAt(LocalDate.now().atTime(9, 0));
+        req.setRequestedClockOutAt(LocalDate.now().atTime(18, 0));
+
+        assertThrows(AccessDeniedException.class, () -> service.requestModification(req));
+        verify(attendance, never()).insertModRequest(any());
+    }
+
+    @Test
+    @DisplayName("修正対象の勤怠レコードが給与確定済みの場合は申請を遮断する (DEFECT-D3-04)")
+    void rejectsModRequestWhenOriginalDateConfirmed() {
+        AttendanceDto original = existing("COMPLETED");
+        original.setWorkDate(LocalDate.now());
+        when(attendance.findById(ATTENDANCE)).thenReturn(original);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false, true);
+
+        AttendanceModRequestDto req = new AttendanceModRequestDto();
+        req.setStoreStaffId(STAFF);
+        req.setStoreId(STORE);
+        req.setAttendanceId(ATTENDANCE);
+        req.setWorkDate(LocalDate.now());
+        req.setRequestedClockInAt(LocalDate.now().atTime(9, 0));
+        req.setRequestedClockOutAt(LocalDate.now().atTime(18, 0));
+
+        assertThrows(IllegalStateException.class, () -> service.requestModification(req));
+        verify(attendance, never()).insertModRequest(any());
+    }
+
+    @Test
+    @DisplayName("承認対象の既存勤怠レコードの給与が確定済みの場合は承認不可 (DEFECT-D3-05)")
+    void rejectsReviewModificationWhenTargetPayrollConfirmed() {
+        AttendanceModResponseDto pending = mock(AttendanceModResponseDto.class);
+        when(pending.getStoreStaffId()).thenReturn(STAFF);
+        when(pending.getStoreId()).thenReturn(STORE);
+        when(pending.getApprovalStatus()).thenReturn("PENDING");
+        when(pending.getAttendanceId()).thenReturn(ATTENDANCE);
+        when(pending.getWorkDate()).thenReturn(LocalDate.now());
+        when(pending.getRequestedClockInAt()).thenReturn(LocalDate.now().atTime(9, 0));
+        when(pending.getRequestedClockOutAt()).thenReturn(LocalDate.now().atTime(18, 0));
+
+        when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false, true);
+
+        AttendanceDto att = existing("COMPLETED");
+        att.setWorkDate(LocalDate.now());
+        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+
+        AttendanceModReviewDto review = new AttendanceModReviewDto();
+        review.setAction("APPROVE");
+
+        assertThrows(IllegalStateException.class, () -> service.reviewModification(REQUEST, REVIEWER, review));
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
+    @DisplayName("スタッフの所属店舗と異なる店舗IDでの打刻は遮断される (SEC-01 IDOR防御)")
+    void rejectsPunchWhenStoreMismatch() {
+        AttendancePunchDto dto = mock(AttendancePunchDto.class);
+        when(dto.getStoreStaffId()).thenReturn(STAFF);
+        when(dto.getStoreId()).thenReturn(999L); // 他店舗ID
+        when(dto.getPunchType()).thenReturn("CLOCK_IN");
+
+        assertThrows(AccessDeniedException.class, () -> service.punch(dto));
+        verify(attendance, never()).insertAttendance(any());
+    }
+
+    @Test
+    @DisplayName("存在しないスタッフIDでの打刻は例外となる")
+    void rejectsPunchWhenStaffNotFound() {
+        AttendancePunchDto dto = mock(AttendancePunchDto.class);
+        when(dto.getStoreStaffId()).thenReturn(999L);
+        when(dto.getPunchType()).thenReturn("CLOCK_IN");
+        when(attendance.findStoreIdByStaffId(999L)).thenReturn(null);
+
+        assertThrows(IllegalArgumentException.class, () -> service.punch(dto));
+        verify(attendance, never()).insertAttendance(any());
+    }
+}

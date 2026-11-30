@@ -1,7 +1,7 @@
 ﻿# KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.2 (Day 1〜2 統合ベースラインおよび重大欠陥是正完了)  
-**最終更新日**: 2026-11-27  
+**文書バージョン**: v1.3 (Day 1〜3 統合ベースライン・打刻ステートマシンおよび重大欠陥全数是正完了)  
+**最終更新日**: 2026-11-30  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
 
@@ -188,6 +188,12 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **Medium** | 2026-11-27<br>(Day 2 監査 DEFECT-D2-08) | `SecurityConfig.java:44` | 静的リソースに対する無認証アクセス許可パターンの過不足 | `/css/**`, `/js/**`, `/images/**`, `/favicon.ico` に限定厳格化 | 2026-11-27<br>(決定論的ゲート) | **PASS** |
 | **High** | 2026-11-27<br>(Day 2 監査 DEFECT-D2-09) | `ShiftApiController.java` | セッション未検証時の Fail-Open 認可およびシフト確定時の店長権限検証欠落 | `userDetails == null` ガードおよび OWNER ロール2重チェック実装 | 2026-11-27<br>(決定論的ゲート) | **PASS** |
 | **High** | 2026-11-27<br>(Day 2 監査 F-08) | `SecurityConfig.java` | セッション破棄イベント未検知によるセッション永続ロックアウト脆弱性 | `@Bean HttpSessionEventPublisher` 追加登録による確実な認証初期化 | 2026-11-27<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-01) | `AttendanceService.java:275-283` | ロック獲得前の状態検査によるTOCTOU競合で処理済み申請の再処理リスク | `lockStoreStaffForUpdate` 後の最新状態再取得および給与確定再検証 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-02) | `AttendanceService.java:442-447` | 管理者強制退勤において他店舗の未退勤レコードを強制クローズ可能なIDOR脆弱性 | `findStoreIdByOwnerMemberId` と対象店舗IDの厳格照合および例外スロー | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-03) | `AttendanceService.java:461-474` | 退勤忘れ放置勤怠の強制締め時に現在時刻が適用され、数日分の不正残業・深夜割増が計上される問題 | 最大拘束時間（16時間）自動キャッピングおよび16時間超過指定の即時遮断 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-04) | `AttendanceService.java:225-245` | 修正申請時に他スタッフ・他店舗の `attendanceId` を指定して既存勤怠を不正に上書き可能なIDOR脆弱性 | 元データ所有者・所属店舗・勤務基準日の完全一致検証および給与確定チェック | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **Medium** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-05) | `AttendanceService.java:358-365` | 修正申請承認時に更新対象の勤怠データが確定済み給与に属する場合の二重更新リスク | 更新対象エンティティの `isPayrollConfirmedForDate` および店舗ID再検証 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-06) | `AttendanceService.java:130-134, 453-457` | 確定・支払済み給与期間に対する退勤打刻および管理者強制締め遮断ガードの欠落 | `handleClockOut` および `forceCloseAttendance` への給与確定遮断ガード配備 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
 
 ---
 
@@ -208,6 +214,10 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **09** | 2026-11-27 12:26 | Day 2 5層統合パイプライン | 5-Tier Hybrid (Gradle/Qwen/Cross) | 304.30s | 19,722 | 1,681 | 46.5 tps | **PASS** | `audit/runs/20261127_122120_kintai_master_5b9d7476` |
 | **10** | 2026-11-27 15:01 | Day 2 3者完全並行Fan-out検証 | Local Qwen 27B (RTX 5070 Ti) | 20.44s | 6,783 | 858 | 49.9 tps | **PASS** | `audit/runs/20261127_150118_kintai_master_01aa0d50` |
 | **11** | 2026-11-27 15:06 | Day 2 決定論的ゲート全数通過 | Gradle 9.8.1 / JUnit 5 / 字母拡張 | 23.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (36 tests)` |
+| **12** | 2026-11-30 16:08 | Day 3 打刻・IDOR排他制御監査 1回次 | Local Qwen 27B / Claude Sonnet 5.5 | 45.41s | 8,352 | 864 | 48.4 tps | **FAIL_CLOSED** | `audit/runs/20261130_160814_kintai_master_b5536af3` |
+| **13** | 2026-11-30 16:13 | Day 3 修正後 追検証 2回次 | Local Qwen 27B / Claude Sonnet 5.5 | 29.45s | 8,901 | 712 | 48.3 tps | **FAIL_CLOSED** | `audit/runs/20261130_161253_kintai_master_98a2fd60` |
+| **14** | 2026-11-30 16:16 | Day 3 全欠陥是正 最終監査 3回次 | Local Qwen 27B (RTX 5070 Ti) | 88.03s | 14,487 | 3,728 | 46.5 tps | **PASS** | `audit/runs/20261130_161621_kintai_master_4bd02963` |
+| **15** | 2026-11-30 16:16 | Day 3 決定論的品質ゲート全数通過 | Gradle 9.8.1 / JUnit 5 (26 tests) / Zero-Korean | 31.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (8 tasks)` |
 
 ---
 
