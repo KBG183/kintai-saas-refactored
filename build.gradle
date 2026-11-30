@@ -40,6 +40,8 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
 	testImplementation 'com.tngtech.archunit:archunit-junit5:1.3.0'
+	testImplementation 'org.testcontainers:mysql:1.20.4'
+	testImplementation 'org.testcontainers:junit-jupiter:1.20.4'
 }
 
 tasks.named('test') {
@@ -50,28 +52,143 @@ tasks.named('test') {
 }
 
 tasks.register('verifyMyBatisSqlSafety') {
-	group = 'verification'
-	description = 'Verify MyBatis XML mappers do not use unsafe ${} interpolation without SAFE_DYNAMIC_SQL tag.'
-	doLast {
-		def mapperDir = file('src/main/resources/mapper')
-		if (!mapperDir.exists()) return
-		def violations = []
-		fileTree(dir: mapperDir, include: '**/*.xml').each { File f ->
-			def lines = f.readLines('UTF-8')
-			for (int i = 0; i < lines.size(); i++) {
-				def line = lines[i]
-				if (line.contains('${')) {
-					def prevLine = (i > 0) ? lines[i - 1] : ''
-					if (!line.contains('SAFE_DYNAMIC_SQL') && !prevLine.contains('SAFE_DYNAMIC_SQL')) {
-						violations.add("${f.name}:L${i + 1}: ${line.trim()}")
-					}
-				}
-			}
-		}
-		if (!violations.isEmpty()) {
-			throw new GradleException("MyBatis unsafe \${} interpolation detected:\n" + violations.join('\n'))
-		}
-	}
+    group = 'verification'
+    description = 'Checks MyBatis mapper XML for unsafe dynamic SQL.'
+
+    def mapperFiles = fileTree('src/main/resources') {
+        include '**/*.xml'
+    }
+    inputs.files(mapperFiles)
+
+    doLast {
+        def parserFactory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+        parserFactory.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        parserFactory.setFeature('http://xml.org/sax/features/external-general-entities', false)
+        parserFactory.setFeature('http://xml.org/sax/features/external-parameter-entities', false)
+        parserFactory.setFeature('http://apache.org/xml/features/nonvalidating/load-external-dtd', false)
+        parserFactory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, '')
+        parserFactory.setAttribute(javax.xml.XMLConstants.ACCESS_EXTERNAL_SCHEMA, '')
+        parserFactory.setXIncludeAware(false)
+
+        def violations = []
+        def dynamicTags = ['if', 'choose', 'when'] as Set
+        def sqlContainers = ['select', 'insert', 'update', 'delete', 'sql'] as Set
+        def marker = ~/(?<![\w])SAFE_DYNAMIC_SQL(?![\w])/
+        def interpolation = ~/\$\{/
+        def quotedValue = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/
+        def literalIndex = ~/\[\s*(?:\d+|${quotedValue})\s*\]/
+        def allowedTestTokens = ~/(?:\s+|[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d+)?|${quotedValue}|==|!=|<=|>=|&&|\|\||[().!<>])+/
+        def methodOrFunctionCall = ~/\b(?!(?:and|or|not|eq|neq|lt|lte|gt|gte|le|ge)\b)[A-Za-z_][A-Za-z_0-9]*\s*\(/
+        def ognlOperators = ~/\b(?:new|instanceof|in|not\s+in)\b/
+        def sqlTokens = ~/(?s)--[^\r\n]*|\/\*.*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|(?:#|\$)\{[^}]*\}|\|\||\+|[A-Za-z_][A-Za-z_0-9]*|\d+(?:\.\d+)?|[^\s]/
+
+        def isSafeTest = { String expression ->
+            if (!(expression ==~ allowedTestTokens) &&
+                    !(expression.replaceAll(literalIndex, '') ==~ allowedTestTokens)) {
+                return false
+            }
+
+            // Inspect executable syntax after removing quoted values and literal indexes.
+            String syntax = expression.replaceAll(literalIndex, '')
+                    .replaceAll(quotedValue, '0')
+                    .replaceAll(/\.\s*(?:size|isEmpty)\s*\(\s*\)/, '.property')
+            !(syntax =~ methodOrFunctionCall).find() && !(syntax =~ ognlOperators).find()
+        }
+
+        def containsConcatenation = { String sql ->
+            def tokens = (sql =~ sqlTokens).findAll().findAll { token ->
+                !token.startsWith('--') && !token.startsWith('/*')
+            }
+            tokens.indices.any { int index ->
+                String token = tokens[index]
+                String left = index > 0 ? tokens[index - 1] : ''
+                String right = index + 1 < tokens.size() ? tokens[index + 1] : ''
+                token == '||' ||
+                        (token.equalsIgnoreCase('concat') && right == '(') ||
+                        (token.equalsIgnoreCase('concat_ws') && right == '(') ||
+                        (token == '+' && [left, right].any { operand ->
+                            operand.startsWith("'") || operand.startsWith('"') ||
+                                    operand.startsWith('${')
+                        })
+            }
+        }
+
+        mapperFiles.files.sort { it.path }.each { File mapperFile ->
+            def root = parserFactory.newDocumentBuilder().parse(mapperFile).documentElement
+            if (root.tagName != 'mapper') {
+                return
+            }
+
+            String path = project.relativePath(mapperFile)
+            Closure inspect
+            inspect = { org.w3c.dom.Element element, String location, boolean insideSql ->
+                String tag = element.tagName
+                boolean sql = insideSql || sqlContainers.contains(tag)
+
+                if (sql && dynamicTags.contains(tag)) {
+                    boolean hasTest = element.hasAttribute('test')
+                    if ((tag != 'choose' || hasTest) &&
+                            (!hasTest || !isSafeTest(element.getAttribute('test')))) {
+                        violations << "${path} ${location} has an unsafe or missing OGNL test"
+                    }
+                }
+
+                // An adjacent marker covers one element's attributes or one SQL text node.
+                def preceding = element.previousSibling
+                while (preceding?.nodeType == org.w3c.dom.Node.TEXT_NODE &&
+                        preceding.nodeValue.trim().isEmpty()) {
+                    preceding = preceding.previousSibling
+                }
+                boolean markedAttributes = preceding?.nodeType == org.w3c.dom.Node.COMMENT_NODE &&
+                        (preceding.nodeValue =~ marker).find()
+
+                for (int index = 0; index < element.attributes.length; index++) {
+                    def attribute = element.attributes.item(index)
+                    if (!markedAttributes && (attribute.nodeValue =~ interpolation).find()) {
+                        violations << "${path} ${location}/@${attribute.nodeName} contains unmarked SQL interpolation"
+                    }
+                }
+
+                boolean markedText = false
+                def directSql = new StringBuilder()
+                def childCounts = [:].withDefault { 0 }
+                for (def child = element.firstChild; child != null; child = child.nextSibling) {
+                    switch (child.nodeType) {
+                        case org.w3c.dom.Node.COMMENT_NODE:
+                            markedText = (child.nodeValue =~ marker).find()
+                            break
+                        case org.w3c.dom.Node.TEXT_NODE:
+                        case org.w3c.dom.Node.CDATA_SECTION_NODE:
+                            String value = child.nodeValue
+                            directSql.append(value)
+                            if (!value.trim().isEmpty()) {
+                                if (!markedText && (value =~ interpolation).find()) {
+                                    violations << "${path} ${location} contains unmarked SQL interpolation"
+                                }
+                                markedText = false
+                            }
+                            break
+                        case org.w3c.dom.Node.ELEMENT_NODE:
+                            childCounts[child.tagName]++
+                            inspect(child, "${location}/${child.tagName}[${childCounts[child.tagName]}]", sql)
+                            directSql.append(' ')
+                            markedText = false
+                            break
+                    }
+                }
+
+                if (sql && containsConcatenation(directSql.toString())) {
+                    violations << "${path} ${location} contains direct SQL string concatenation"
+                }
+            }
+
+            inspect(root, '/mapper', false)
+        }
+
+        if (!violations.isEmpty()) {
+            throw new GradleException("MyBatis SQL safety verification failed.\n${violations.join('\n')}")
+        }
+    }
 }
 
 tasks.register('verifyZeroKorean') {
