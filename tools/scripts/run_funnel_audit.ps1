@@ -27,6 +27,9 @@ param(
     [int]$MaxBatchChars = 12000,
 
     [Parameter(Mandatory = $false)]
+    [string]$ProfilePath = "",
+
+    [Parameter(Mandatory = $false)]
     [switch]$DryRun
 )
 
@@ -38,20 +41,32 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 if (-not (Test-Path $projectRoot)) { $projectRoot = (Get-Location).Path }
 
+$profileLoader = Join-Path $scriptDir "qa_profile_loader.ps1"
+if (-not (Test-Path -LiteralPath $profileLoader)) {
+    throw "Missing required helper: $profileLoader"
+}
+. $profileLoader
+$qaProfile = Get-QaProfile -ProjectRoot $projectRoot -ProfilePath $ProfilePath
+
+if (-not $PSBoundParameters.ContainsKey('MaxBatchFiles') -and $null -ne $qaProfile.funnel.PSObject.Properties['max_batch_files']) {
+    $MaxBatchFiles = [int]$qaProfile.funnel.max_batch_files
+}
+if (-not $PSBoundParameters.ContainsKey('MaxBatchChars') -and $null -ne $qaProfile.funnel.PSObject.Properties['max_batch_chars']) {
+    $MaxBatchChars = [int]$qaProfile.funnel.max_batch_chars
+}
+$spotCheckPercent = if ($null -ne $qaProfile.funnel.PSObject.Properties['spot_check_percent']) { [int]$qaProfile.funnel.spot_check_percent } else { 10 }
+$qwenModel = if ($null -ne $qaProfile.models.PSObject.Properties['qwen_model'] -and -not [string]::IsNullOrWhiteSpace("$($qaProfile.models.qwen_model)")) {
+    "$($qaProfile.models.qwen_model)"
+} else {
+    "qwen27b:latest"
+}
+
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " [2-STAGE RISK FUNNEL AUDIT] Screening Changed Files" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
-# High-risk patterns defined in AGENTS.md Section 2
-$highRiskPatterns = @(
-    '*Service.java',
-    '*Calculator.java',
-    '*Mapper.xml',
-    '*.sql',
-    '*Security*.java',
-    'application*.yml',
-    'application*.properties'
-)
+# High-risk patterns loaded from qa-profile.json
+$highRiskPatterns = @($qaProfile.funnel.high_risk_patterns)
 
 # 1. Resolve Target Files
 $resolvedFiles = [System.Collections.Generic.List[string]]::new()
@@ -155,7 +170,7 @@ Rules:
     try {
         foreach ($lf in $lowRiskFiles) {
             $normRel = $lf.Replace('\', '/')
-            $targetFull = Join-Path $projectRoot $lf
+            $targetFull = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath $lf -MustExist
             $rawContent = [System.IO.File]::ReadAllText($targetFull, [System.Text.Encoding]::UTF8)
             $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rawContent))
             $sha12 = (-join ($hashBytes | ForEach-Object { "{0:x2}" -f $_ })).Substring(0, 12)
@@ -218,7 +233,7 @@ Rules:
             [System.IO.File]::WriteAllText($batchContextPath, $batchSb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
             $oldEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            $screenOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $callAiScript -Provider Qwen -Model "qwen27b:latest" -ThinkLevel off -SystemPrompt $screenSystemPrompt -PromptFile $screenPromptFile -ContextFile $batchContextPath 2>&1
+            $screenOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $callAiScript -Provider Qwen -Model $qwenModel -ThinkLevel off -SystemPrompt $screenSystemPrompt -PromptFile $screenPromptFile -ContextFile $batchContextPath 2>&1
             $screenExit = $LASTEXITCODE
             $ErrorActionPreference = $oldEap
         } finally {
@@ -307,8 +322,8 @@ Rules:
                 if (-not $isFileClean) {
                     Write-Host "     [STAGE 1 ESCALATE] $fid ($($item.NormRel)): decision=$($fe.decision), verdict=$($fe.verdict). Promoted to Stage 2." -ForegroundColor Yellow
                     $promotedToStage2.Add($item.RelPath)
-                } elseif ($IncludeSpotCheck -and ($random.Next(1, 101) -le 10)) {
-                    Write-Host "     [SAFETY NET] $fid ($($item.NormRel)) selected for 10% random spot-check." -ForegroundColor Yellow
+                } elseif ($IncludeSpotCheck -and ($random.Next(1, 101) -le $spotCheckPercent)) {
+                    Write-Host "     [SAFETY NET] $fid ($($item.NormRel)) selected for ${spotCheckPercent}% random spot-check." -ForegroundColor Yellow
                     $promotedToStage2.Add($item.RelPath)
                 } else {
                     Write-Host "     [STAGE 1 PASS] $fid ($($item.NormRel)) cleared locally (batch schema v2 SKIP)." -ForegroundColor Green
@@ -321,8 +336,8 @@ Rules:
             if (-not $singleCleared) {
                 Write-Host "     [STAGE 1 ESCALATE] $($item.NormRel): decision=$($batchReportObj.decision), verdict=$($batchReportObj.verdict). Promoted to Stage 2." -ForegroundColor Yellow
                 $promotedToStage2.Add($item.RelPath)
-            } elseif ($IncludeSpotCheck -and ($random.Next(1, 101) -le 10)) {
-                Write-Host "     [SAFETY NET] $($item.NormRel) selected for 10% random spot-check." -ForegroundColor Yellow
+            } elseif ($IncludeSpotCheck -and ($random.Next(1, 101) -le $spotCheckPercent)) {
+                Write-Host "     [SAFETY NET] $($item.NormRel) selected for ${spotCheckPercent}% random spot-check." -ForegroundColor Yellow
                 $promotedToStage2.Add($item.RelPath)
             } else {
                 Write-Host "     [STAGE 1 PASS] $($item.NormRel) cleared locally (schema v2 SKIP)." -ForegroundColor Green

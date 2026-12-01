@@ -1,0 +1,130 @@
+{
+  "profile_version": "1.1",
+  "project_name": "kintai-refactored",
+  "deterministic_gate": {
+    "preset": "gradle_check",
+    "timeout_seconds": 300
+  },
+  "target_scope": {
+    "include_extensions": [
+      ".java",
+      ".xml",
+      ".sql",
+      ".yml",
+      ".yaml",
+      ".properties",
+      ".ps1",
+      ".json",
+      ".gradle"
+    ],
+    "exclude_paths": [
+      "build/",
+      "scratch/",
+      "audit/"
+    ]
+  },
+  "funnel": {
+    "high_risk_patterns": [
+      "*Service.java",
+      "*Calculator.java",
+      "*Mapper.xml",
+      "*.sql",
+      "*Security*.java",
+      "application*.yml",
+      "application*.yaml",
+      "application*.properties",
+      "qa-profile.json",
+      "qa_profile_loader.ps1",
+      "verify_sanitization.ps1",
+      "run_kintai_pipeline.ps1",
+      "run_funnel_audit.ps1",
+      "call_ai.ps1",
+      "pre-commit",
+      "build.gradle"
+    ],
+    "max_batch_files": 5,
+    "max_batch_chars": 12000,
+    "spot_check_percent": 10
+  },
+  "domains": {
+    "PAYROLL": {
+      "path_regex": "(?i)payroll|salary|wage|calculator",
+      "prompts": [
+        "tools/prompts/audit_labor_law_37.md"
+      ],
+      "fallback_file": "src/main/java/com/example/kintai/domain/payroll/service/PayrollService.java",
+      "think_level_l1": "off",
+      "think_level_l2": "low"
+    },
+    "SHIFT": {
+      "path_regex": "(?i)shift",
+      "prompts": [
+        "tools/prompts/audit_concurrency_lock.md",
+        "tools/prompts/audit_state_machine.md"
+      ],
+      "fallback_file": "src/main/java/com/example/kintai/domain/shift/service/ShiftService.java",
+      "think_level_l1": "off",
+      "think_level_l2": "low"
+    },
+    "ATTENDANCE": {
+      "path_regex": "(?i)attendance|punch|security|config",
+      "prompts": [
+        "tools/prompts/audit_idor_security.md",
+        "tools/prompts/audit_state_machine.md"
+      ],
+      "fallback_file": "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+      "think_level_l1": "off",
+      "think_level_l2": "low"
+    },
+    "INFRA_QA": {
+      "path_regex": "(?i)^tools/(scripts/(qa_profile_loader|verify_sanitization|run_kintai_pipeline|run_funnel_audit|call_ai)\\.ps1|hooks/pre-commit)$|^qa-profile\\.json$|^build\\.gradle$",
+      "prompts": [],
+      "think_level_l1": "off",
+      "think_level_l2": "low"
+    },
+    "OTHER": {
+      "path_regex": ".*",
+      "prompts": [],
+      "think_level_l1": "off",
+      "think_level_l2": "off"
+    }
+  },
+  "think_auto_policy": {
+    "promote_diff_lines_threshold": 150,
+    "promote_keywords": [
+      "FOR UPDATE",
+      "@Transactional",
+      "BigDecimal",
+      "ReparsePoint",
+      "ProcessStartInfo",
+      "PreAuthorize",
+      "SecurityFilterChain"
+    ]
+  },
+  "models": {
+    "qwen_model": "qwen27b:latest",
+    "claude_model": "claude-sonnet-5-5",
+    "codex_default_model": "gpt-6.2-sol",
+    "codex_high_risk_model": "gpt-6.2-astra",
+    "num_ctx": 32768
+  },
+  "sanitization": {
+    "enforce_zero_korean": true,
+    "allow_korean_glob": "*_KO*",
+    "citation_extensions": [
+      "java",
+      "xml",
+      "sql",
+      "yml",
+      "yaml",
+      "properties",
+      "ps1",
+      "json",
+      "gradle"
+    ]
+  },
+  "cross_role": {
+    "mode2_receipt_path": "scratch/antigravity_review.json",
+    "require_mode2_receipt": true
+  }
+}

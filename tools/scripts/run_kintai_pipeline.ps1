@@ -50,6 +50,9 @@ param(
     [int]$TimeoutSeconds = 180,
 
     [Parameter(Mandatory = $false)]
+    [string]$ProfilePath = "",
+
+    [Parameter(Mandatory = $false)]
     [string]$HumanOverrideReason = ""
 )
 
@@ -61,6 +64,13 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 if (-not (Test-Path $projectRoot)) { $projectRoot = (Get-Location).Path }
 
+$profileLoader = Join-Path $scriptDir "qa_profile_loader.ps1"
+if (-not (Test-Path -LiteralPath $profileLoader)) {
+    throw "Missing required helper: $profileLoader"
+}
+. $profileLoader
+$qaProfile = Get-QaProfile -ProjectRoot $projectRoot -ProfilePath $ProfilePath
+
 $timestamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
 $runGuid = [guid]::NewGuid().ToString().Substring(0, 8)
 $runMasterDir = Join-Path $projectRoot "audit\runs\${timestamp}_kintai_master_${runGuid}"
@@ -69,6 +79,7 @@ if (-not (Test-Path $runMasterDir)) { New-Item -ItemType Directory -Path $runMas
 Write-Host "==========================================================================" -ForegroundColor Cyan
 Write-Host " [KINTAI HYBRID QA v2.0] Deterministic + Multi-AI Cross-Verification" -ForegroundColor Cyan
 Write-Host " Target Domain : $Domain" -ForegroundColor Cyan
+Write-Host " Profile Hash  : $($qaProfile.ProfileSha256) (preset=$($qaProfile.deterministic_gate.preset))" -ForegroundColor Cyan
 Write-Host " Output Master : $runMasterDir" -ForegroundColor Cyan
 Write-Host "==========================================================================" -ForegroundColor Cyan
 
@@ -76,21 +87,17 @@ $pipelineResults = [ordered]@{}
 $failClosedReasons = New-Object System.Collections.Generic.List[string]
 
 # -----------------------------------------------------------------------------
-# STAGE 1: Deterministic Gate (./gradlew check)
+# STAGE 1: Deterministic Gate (Whitelisted Preset from qa-profile.json)
 # -----------------------------------------------------------------------------
-Write-Host "`n>>> [Stage 1/5] Running ./gradlew check (Compile + JUnit + ArchUnit + SQL + Zero-Korean)..." -ForegroundColor Yellow
+Write-Host "`n>>> [Stage 1/5] Running deterministic gate preset '$($qaProfile.deterministic_gate.preset)'..." -ForegroundColor Yellow
 $stage1Start = Get-Date
 try {
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    $checkOut = & cmd.exe /c "gradlew.bat check --no-daemon --quiet 2>&1"
-    $gradleExit = $LASTEXITCODE
-    $ErrorActionPreference = $prevEap
-    if ($gradleExit -ne 0) {
-        throw "GRADLE_CHECK_FAIL (exit $gradleExit):`n$($checkOut -join "`n")"
+    $gateRes = Invoke-DeterministicGatePreset -ProjectRoot $projectRoot -Preset "$($qaProfile.deterministic_gate.preset)" -TimeoutSeconds ([int]$qaProfile.deterministic_gate.timeout_seconds)
+    if ($gateRes.ExitCode -ne 0) {
+        throw "DETERMINISTIC_GATE_FAIL (exit $($gateRes.ExitCode)):`n$($gateRes.Output)"
     }
     $stage1Duration = [Math]::Round(((Get-Date) - $stage1Start).TotalSeconds, 2)
-    Write-Host "  [PASS] Stage 1 ./gradlew check passed in ${stage1Duration}s" -ForegroundColor Green
+    Write-Host "  [PASS] Stage 1 $($qaProfile.deterministic_gate.preset) passed in ${stage1Duration}s" -ForegroundColor Green
     $pipelineResults["Stage 1: Deterministic Check"] = "PASS (${stage1Duration}s)"
 } catch {
     Write-Host "  [FAIL] Stage 1 Failed: $($_.Exception.Message)" -ForegroundColor Red
@@ -138,37 +145,57 @@ if ($SkipAI) {
 # -----------------------------------------------------------------------------
 # Target Selection (Pure git diff Funnel) & SHA-256 Context Snapshot
 # -----------------------------------------------------------------------------
+$includeExtRegex = '(' + ((@($qaProfile.target_scope.include_extensions) | ForEach-Object { [regex]::Escape("$_") }) -join '|') + ')$'
+$excludePrefixes = @()
+if ($null -ne $qaProfile.target_scope.PSObject.Properties['exclude_paths'] -and $null -ne $qaProfile.target_scope.exclude_paths) {
+    $excludePrefixes = @($qaProfile.target_scope.exclude_paths | ForEach-Object { ("$_".Replace('\', '/').TrimEnd('/') + '/') })
+}
+
 $diffFiles = @()
 try {
     $rawDiff = @(& git -C $projectRoot diff --name-only HEAD)
     $rawUntracked = @(& git -C $projectRoot ls-files --others --exclude-standard)
     $allCandidates = @($rawDiff) + @($rawUntracked) | Select-Object -Unique
-    $diffFiles = @($allCandidates | Where-Object { $_ -match '\.(java|xml|sql|ya?ml)$' -and (Test-Path (Join-Path $projectRoot $_)) })
+    $diffFiles = @(foreach ($cand in $allCandidates) {
+        if ([string]::IsNullOrWhiteSpace($cand)) { continue }
+        $normCand = "$cand".Replace('\', '/')
+        $isExcluded = $false
+        foreach ($ex in $excludePrefixes) {
+            if ($normCand.StartsWith($ex, [System.StringComparison]::OrdinalIgnoreCase)) { $isExcluded = $true; break }
+        }
+        if ($isExcluded -or ($normCand -notmatch $includeExtRegex)) { continue }
+        $null = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath $normCand -MustExist
+        $normCand
+    })
 } catch {
     Write-Host "[WARN] Git diff detection encountered: $($_.Exception.Message)" -ForegroundColor Yellow
 }
 
-$selectedRelPaths = @($diffFiles | Select-Object -Unique | Where-Object { Test-Path (Join-Path $projectRoot $_) })
+$selectedRelPaths = @($diffFiles | Select-Object -Unique)
 if ($selectedRelPaths.Count -eq 0 -and $Domain -ne "ALL") {
-    $fallbackRel = "src\main\java\com\example\kintai\domain\attendance\service\AttendanceService.java"
-    if ($Domain -eq "SHIFT") { $fallbackRel = "src\main\java\com\example\kintai\domain\shift\service\ShiftService.java" }
-    elseif ($Domain -eq "PAYROLL") { $fallbackRel = "src\main\java\com\example\kintai\domain\payroll\service\PayrollService.java" }
-    
-    $fullFallback = Join-Path $projectRoot $fallbackRel
-    if (Test-Path $fullFallback) {
-        $selectedRelPaths = @($fallbackRel.Replace('\', '/'))
-        Write-Host "`n[NOTICE] Target domain '$Domain' active: evaluating $selectedRelPaths" -ForegroundColor Cyan
+    $dProp = $qaProfile.domains.PSObject.Properties[$Domain]
+    if ($null -ne $dProp -and $null -ne $dProp.Value.PSObject.Properties['fallback_file'] -and -not [string]::IsNullOrWhiteSpace("$($dProp.Value.fallback_file)")) {
+        $fallbackRel = "$($dProp.Value.fallback_file)"
+        $fullFallback = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath $fallbackRel
+        if (Test-Path -LiteralPath $fullFallback) {
+            $selectedRelPaths = @($fallbackRel.Replace('\', '/'))
+            Write-Host "`n[NOTICE] Target domain '$Domain' active: evaluating $selectedRelPaths" -ForegroundColor Cyan
+        }
     }
 }
 if ($selectedRelPaths.Count -eq 0) {
-    Write-Host "`n[NOTICE] No Java/XML/SQL/YAML changes detected in git diff against HEAD." -ForegroundColor Yellow
+    Write-Host "`n[NOTICE] No target-scope changes detected in git diff against HEAD." -ForegroundColor Yellow
 } else {
     # Apply 2-Stage Risk Funnel Screening
     $funnelScript = Join-Path $scriptDir "run_funnel_audit.ps1"
     if (Test-Path $funnelScript) {
         $prevFunnelEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
-        & powershell -ExecutionPolicy Bypass -File $funnelScript -TargetFiles ($selectedRelPaths -join ',')
+        if ([string]::IsNullOrWhiteSpace($ProfilePath)) {
+            & powershell -ExecutionPolicy Bypass -File $funnelScript -TargetFiles ($selectedRelPaths -join ',')
+        } else {
+            & powershell -ExecutionPolicy Bypass -File $funnelScript -TargetFiles ($selectedRelPaths -join ',') -ProfilePath $ProfilePath
+        }
         $funnelExit = $LASTEXITCODE
         $ErrorActionPreference = $prevFunnelEap
         $funnelOut = Join-Path $projectRoot "scratch\funnel_promoted_files.txt"
@@ -255,24 +282,32 @@ function Save-AtomicCache([string]$provider, [string]$model, [string]$hash, [str
 $qwenOutFile = Join-Path $runMasterDir "qwen_funnel_report.md"
 $aiReportFiles = New-Object System.Collections.Generic.List[string]
 
-# Multi-domain prompt collector for Qwen / Cloud
-$promptDir = Join-Path $projectRoot "tools\prompts"
+# Multi-domain prompt collector from qa-profile.json
 $matchingPrompts = [System.Collections.Generic.List[string]]::new()
-if ($Domain -eq "PAYROLL" -or ($selectedRelPaths -match "Payroll|Calculator")) {
-    $p = Join-Path $promptDir "audit_labor_law_37.md"
-    if (Test-Path $p) { $matchingPrompts.Add($p) }
+foreach ($dProp in $qaProfile.domains.PSObject.Properties) {
+    $dName = $dProp.Name
+    if ($dName -eq "OTHER") { continue }
+    $dObj = $dProp.Value
+    $regexMatch = $false
+    if ($Domain -eq $dName) {
+        $regexMatch = $true
+    } elseif (-not [string]::IsNullOrWhiteSpace("$($dObj.path_regex)")) {
+        foreach ($rel in $selectedRelPaths) {
+            if ($rel -match "$($dObj.path_regex)") { $regexMatch = $true; break }
+        }
+    }
+    if ($regexMatch) {
+        foreach ($pRel in @($dObj.prompts)) {
+            $pAbs = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath "$pRel" -MustExist
+            $matchingPrompts.Add($pAbs)
+        }
+    }
 }
-if ($Domain -eq "SHIFT" -or ($selectedRelPaths -match "Shift|Mapper\.xml|\.sql")) {
-    $p = Join-Path $promptDir "audit_concurrency_lock.md"
-    if (Test-Path $p) { $matchingPrompts.Add($p) }
-}
-if ($Domain -eq "ATTENDANCE" -or ($selectedRelPaths -match "Attendance|Security|Controller|application.*\.ya?ml")) {
-    $p = Join-Path $promptDir "audit_idor_security.md"
-    if (Test-Path $p) { $matchingPrompts.Add($p) }
-}
-if ($Domain -in @("ATTENDANCE", "SHIFT") -or ($selectedRelPaths -match "Attendance|Punch|Shift|Status")) {
-    $p = Join-Path $promptDir "audit_state_machine.md"
-    if (Test-Path $p) { $matchingPrompts.Add($p) }
+if ($matchingPrompts.Count -eq 0 -and $null -ne $qaProfile.domains.PSObject.Properties['OTHER']) {
+    foreach ($pRel in @($qaProfile.domains.OTHER.prompts)) {
+        $pAbs = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath "$pRel" -MustExist
+        $matchingPrompts.Add($pAbs)
+    }
 }
 
 $specializedSystemPrompt = ""
@@ -286,17 +321,14 @@ if ($matchingPrompts.Count -gt 0) {
 }
 
 function Get-DomainSystemPrompt([string]$chunkName, [string]$fallbackPrompt) {
-    $names = switch ($chunkName) {
-        "PAYROLL"    { @("audit_labor_law_37.md") }
-        "SHIFT"      { @("audit_concurrency_lock.md", "audit_state_machine.md") }
-        "ATTENDANCE" { @("audit_idor_security.md", "audit_state_machine.md") }
-        default      { @() }
+    $dProp = $qaProfile.domains.PSObject.Properties[$chunkName]
+    if ($null -eq $dProp -or $null -eq $dProp.Value -or @($dProp.Value.prompts).Count -eq 0) {
+        return $fallbackPrompt
     }
-    if ($names.Count -eq 0) { return $fallbackPrompt }
     $parts = @()
-    foreach ($n in $names) {
-        $fp = Join-Path $promptDir $n
-        if (Test-Path $fp) { $parts += [System.IO.File]::ReadAllText($fp, [System.Text.Encoding]::UTF8) }
+    foreach ($pRel in @($dProp.Value.prompts)) {
+        $fp = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath "$pRel" -MustExist
+        $parts += [System.IO.File]::ReadAllText($fp, [System.Text.Encoding]::UTF8)
     }
     if ($parts.Count -gt 0) { return ($parts -join "`n`n---`n`n") }
     return $fallbackPrompt
@@ -339,9 +371,20 @@ $claudePromptPath = Join-Path $runMasterDir "Claude_prompt.txt"
 $codexPromptPath = Join-Path $runMasterDir "Codex_prompt.txt"
 [System.IO.File]::WriteAllText($codexPromptPath, $codexPrompt, [System.Text.Encoding]::UTF8)
 
-$auditScript = Join-Path $env:USERPROFILE ".gemini\scripts\audit_with_hermes.ps1"
-if (-not (Test-Path $auditScript)) {
-    $auditScript = Join-Path (Split-Path -Parent $env:USERPROFILE) "$($env:USERNAME)\.gemini\scripts\audit_with_hermes.ps1"
+$auditScript = ""
+if (-not [string]::IsNullOrWhiteSpace($env:QA_ENGINE_HOME)) {
+    foreach ($cand in @(
+        (Join-Path $env:QA_ENGINE_HOME "audit_with_hermes.ps1"),
+        (Join-Path $env:QA_ENGINE_HOME "bin\audit_with_hermes.ps1")
+    )) {
+        if (Test-Path -LiteralPath $cand) { $auditScript = $cand; break }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($auditScript)) {
+    $auditScript = Join-Path $env:USERPROFILE ".gemini\scripts\audit_with_hermes.ps1"
+    if (-not (Test-Path -LiteralPath $auditScript)) {
+        $auditScript = Join-Path (Split-Path -Parent $env:USERPROFILE) "$($env:USERNAME)\.gemini\scripts\audit_with_hermes.ps1"
+    }
 }
 $callerClaude = Join-Path $scriptDir "call_claude.ps1"
 $callerCodex = Join-Path $scriptDir "call_codex.ps1"
@@ -358,38 +401,28 @@ $jobStartTimes = @{}
 # -----------------------------------------------------------------------------
 Write-Host "`n>>> [Stage 2] Launching Local Qwen 27B Funnel Screening..." -ForegroundColor Yellow
 
-$qwenModelTag = "qwen27b:latest"
+$qwenModelTag = "$($qaProfile.models.qwen_model)"
+$numCtx = [int]$qaProfile.models.num_ctx
+
+function Get-FileDomainKey([string]$relPath) {
+    foreach ($dProp in $qaProfile.domains.PSObject.Properties) {
+        if ($dProp.Name -eq "OTHER") { continue }
+        $rx = "$($dProp.Value.path_regex)"
+        if (-not [string]::IsNullOrWhiteSpace($rx) -and ($relPath -match $rx)) {
+            return $dProp.Name
+        }
+    }
+    return "OTHER"
+}
 
 function Resolve-QwenThinkLevel([string]$chunkName, [string[]]$chunkFiles) {
-    if ($ThinkLevel -ne "auto") {
-        return $ThinkLevel
-    }
-    if ($Track -eq "L1") {
-        return "off"
-    }
-    if ($chunkName -in @("PAYROLL", "SHIFT", "ATTENDANCE")) {
-        return "low"
-    }
-    if ($chunkName -eq "ALL") {
-        if ($Domain -in @("PAYROLL", "SHIFT", "ATTENDANCE")) {
-            return "low"
-        }
-        foreach ($cf in $chunkFiles) {
-            if ($cf -match '(?i)payroll|salary|wage|calculator|shift|attendance|punch|security|config') {
-                return "low"
-            }
-        }
-    }
-    return "off"
+    return (Resolve-AutoThinkLevel -QaProfile $qaProfile -ProjectRoot $projectRoot -RequestedThinkLevel $ThinkLevel -Track $Track -Domain $Domain -ChunkName $chunkName -ChunkFiles $chunkFiles)
 }
 
 # Domain-based chunking when multiple domains exist to preserve 32K num_ctx attention
 $domainChunks = [ordered]@{}
 foreach ($rel in $selectedRelPaths) {
-    $dKey = if ($rel -match '(?i)payroll|salary|wage|calculator') { "PAYROLL" }
-            elseif ($rel -match '(?i)shift') { "SHIFT" }
-            elseif ($rel -match '(?i)attendance|punch|security|config') { "ATTENDANCE" }
-            else { "OTHER" }
+    $dKey = Get-FileDomainKey $rel
     if (-not $domainChunks.Contains($dKey)) { $domainChunks[$dKey] = [System.Collections.Generic.List[string]]::new() }
     $domainChunks[$dKey].Add($rel)
 }
@@ -397,9 +430,9 @@ foreach ($rel in $selectedRelPaths) {
 $chunkFilesToRun = [System.Collections.Generic.List[hashtable]]::new()
 if ($domainChunks.Count -le 1) {
     $singleName = if ($domainChunks.Count -eq 1) { @($domainChunks.Keys)[0] } else { "ALL" }
-    $resolvedThink = Resolve-QwenThinkLevel $singleName $selectedRelPaths
+    $thinkInfo = Resolve-QwenThinkLevel $singleName $selectedRelPaths
     $chunkPrompt = Get-DomainSystemPrompt $singleName $specializedSystemPrompt
-    $chunkFilesToRun.Add(@{ Name = "ALL"; BundlePath = $bundleFile; OutDir = $runMasterDir; OutFile = $qwenOutFile; ThinkLevel = $resolvedThink; SystemPrompt = $chunkPrompt })
+    $chunkFilesToRun.Add(@{ Name = "ALL"; BundlePath = $bundleFile; OutDir = $runMasterDir; OutFile = $qwenOutFile; ThinkLevel = $thinkInfo.Level; ThinkReason = $thinkInfo.Reason; SystemPrompt = $chunkPrompt })
 } else {
     foreach ($dKey in $domainChunks.Keys) {
         $cSb = New-Object System.Text.StringBuilder
@@ -416,18 +449,24 @@ if ($domainChunks.Count -le 1) {
         [System.IO.File]::WriteAllText($cBundle, $cSb.ToString(), [System.Text.Encoding]::UTF8)
         $cDir = Join-Path $runMasterDir "qwen_chunk_${dKey}"
         $cOut = Join-Path $cDir "qwen_funnel_report.md"
-        $resolvedThink = Resolve-QwenThinkLevel $dKey $domainChunks[$dKey].ToArray()
+        $thinkInfo = Resolve-QwenThinkLevel $dKey $domainChunks[$dKey].ToArray()
         $chunkPrompt = Get-DomainSystemPrompt $dKey $specializedSystemPrompt
-        $chunkFilesToRun.Add(@{ Name = $dKey; BundlePath = $cBundle; OutDir = $cDir; OutFile = $cOut; ThinkLevel = $resolvedThink; SystemPrompt = $chunkPrompt })
+        $chunkFilesToRun.Add(@{ Name = $dKey; BundlePath = $cBundle; OutDir = $cDir; OutFile = $cOut; ThinkLevel = $thinkInfo.Level; ThinkReason = $thinkInfo.Reason; SystemPrompt = $chunkPrompt })
     }
 }
 
-$thinkScopeTag = (@($chunkFilesToRun | ForEach-Object { "$($_.Name)=$($_.ThinkLevel)" }) -join ',')
+$scriptBlob = [System.IO.File]::ReadAllText($MyInvocation.MyCommand.Path, [System.Text.Encoding]::UTF8) +
+              [System.IO.File]::ReadAllText($profileLoader, [System.Text.Encoding]::UTF8)
+$shaEngine = [System.Security.Cryptography.SHA256]::Create()
+$engineScriptHash = ([System.BitConverter]::ToString($shaEngine.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($scriptBlob))).Replace("-", "").ToLowerInvariant()).Substring(0, 12)
+$shaEngine.Dispose()
+
+$thinkScopeTag = (@($chunkFilesToRun | ForEach-Object { "$($_.Name)=$($_.ThinkLevel)($($_.ThinkReason))" }) -join ',')
 $chunkScopeParts = @($chunkFilesToRun | ForEach-Object {
     $sp = if ($_.SystemPrompt) { $_.SystemPrompt } else { "DEFAULT_HERMES_2TIER" }
     "$($_.Name)|$($_.ThinkLevel)|$sp"
 })
-$promptScopeInput = ($chunkScopeParts -join "`n==CHUNK==`n") + "`n|CTX:32768|CONTRACT:hermes-v2"
+$promptScopeInput = ($chunkScopeParts -join "`n==CHUNK==`n") + "`n|PROFILE:$($qaProfile.ProfileSha256)|ENGINE:$engineScriptHash|CTX:$numCtx|CONTRACT:hermes-v2"
 $shaPrompt = [System.Security.Cryptography.SHA256]::Create()
 $promptScopeHash = ([System.BitConverter]::ToString($shaPrompt.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($promptScopeInput))).Replace("-", "").ToLowerInvariant()).Substring(0, 12)
 $shaPrompt.Dispose()
@@ -601,7 +640,7 @@ if ($isL1Only) {
     Write-Host "`n>>> [Stage 3] Launching Multi-AI Parallel Outer Gate (Fan-out: Claude & Codex)..." -ForegroundColor Yellow
 
     # Launch Claude Job
-    $claudeModelTag = "claude-sonnet-5-5"
+    $claudeModelTag = "$($qaProfile.models.claude_model)"
     $claudeCacheKey = "${bundleHash}_${promptScopeHash}"
     $claudeCache = Test-AtomicCache "Claude" $claudeModelTag $claudeCacheKey
 
@@ -632,14 +671,17 @@ if ($isL1Only) {
     }
 
     # Launch Codex Job (or Mode 2 Antigravity Reviewer Receipt Verification)
-    $codexModelTag = if ($codexPrompt -match '(?i)(labor|wage|pessimistic|concurrency|37|ddl)') { "gpt-6.2-astra" } else { "gpt-6.2-sol" }
+    $codexDefaultModel = "$($qaProfile.models.codex_default_model)"
+    $codexHighRiskModel = "$($qaProfile.models.codex_high_risk_model)"
+    $codexModelTag = if ($codexPrompt -match '(?i)(labor|wage|pessimistic|concurrency|37|ddl)') { $codexHighRiskModel } else { $codexDefaultModel }
     $codexCacheKey = "${bundleHash}_${promptScopeHash}"
     $codexCache = Test-AtomicCache "Codex" $codexModelTag $codexCacheKey
 
     if ($Mode -eq 2) {
         Write-Host "  [FAN-OUT] Mode 2 Active: Skipping Codex in Reviewer Quorum (Author: Codex, Reviewer: Antigravity)..." -ForegroundColor Yellow
         $pipelineResults["Stage 3: Codex"] = "SKIPPED_MODE2_AUTHOR"
-        $antigravityReceiptPath = Join-Path $projectRoot "scratch\antigravity_review.json"
+        $receiptRel = "$($qaProfile.cross_role.mode2_receipt_path)"
+        $antigravityReceiptPath = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath $receiptRel
         if (Test-Path -LiteralPath $antigravityReceiptPath) {
             try {
                 $agRev = [System.IO.File]::ReadAllText($antigravityReceiptPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
@@ -849,7 +891,8 @@ if (-not ($cloudJobs.ContainsKey('Claude') -and $cloudJobs.ContainsKey('Codex'))
             throw 'Audit report has no terminal verdict.'
         }
 
-        $citation = '\[[^\]\r\n]+\.(?:java|xml|sql|ya?ml)\s*:\s*L?[1-9]\d*\]'
+        $citExtAlt = ((@($qaProfile.sanitization.citation_extensions) | ForEach-Object { [regex]::Escape("$_") }) -join '|')
+        $citation = "\[[^\]\r\n]+\.(?:$citExtAlt)\s*:\s*L?[1-9]\d*\]"
         $inFindings = $false
         $citedFindings = @(
             foreach ($line in ($ReportText -split '\r?\n')) {
@@ -1047,7 +1090,8 @@ if ($staleFiles.Count -gt 0) {
 } else {
     $citationErrors = 0
     $citationCount = 0
-    $citRegex = '\[(?<path>[^\]\r\n]+?\.(?:java|xml|sql|ya?ml))\s*:\s*L?(?<line>\d+)\]'
+    $citExtAlt = ((@($qaProfile.sanitization.citation_extensions) | ForEach-Object { [regex]::Escape("$_") }) -join '|')
+    $citRegex = "\[(?<path>[^\]\r\n]+?\.(?:$citExtAlt))\s*:\s*L?(?<line>\d+)\]"
 
     foreach ($rf in $aiReportFiles) {
         $txt = [System.IO.File]::ReadAllText($rf, [System.Text.Encoding]::UTF8)

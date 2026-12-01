@@ -29,13 +29,13 @@
 多層AIパイプライン（Qwen 27B / Claude Sonnet 3.7 / OpenAI Codex）により特定・検証された全是正対象キュー。各スプリント着手時および基盤整備時に該当項目を解消する。
 
 ### [Infra: 検証パイプライン・リンター基盤] 7大インフラ欠陥是正キュー
-- [ ] **DEFECT-INFRA-01**: `tools/scripts/call_codex.ps1` - プロンプト文字列内の空白・改行による引数誤認識（NativeCommandError）防止（`-Prompt` 受領時の一時ファイル安全バイパス化）。
-- [ ] **DEFECT-INFRA-02**: `build.gradle` / `tools/scripts/scan_korean.ps1` - Zero-Korean検証におけるハングル字母分解Unicode（`\u1100-\u11FF`, `\u3130-\u318F`）の漏れなき完全網羅（サイレントパス遮断）。
+- [x] **DEFECT-INFRA-01**: `tools/scripts/call_codex.ps1` - プロンプト文字列内の空白・改行による引数誤認識（NativeCommandError）防止（`-Prompt` 受領時の一時ファイル安全バイパス化）。
+- [x] **DEFECT-INFRA-02**: `build.gradle` / `tools/scripts/verify_sanitization.ps1` - Zero-Korean・サニタイズ検証範囲の `tools/`・`.github/`・`qa-profile.json` 拡張および字母分解Unicode網羅（サイレントパス遮断）。
 - [ ] **DEFECT-INFRA-03**: `tools/scripts/run_kintai_pipeline.ps1` - 純粋 `git diff` 送信による呼び出し元トランザクション・ロック順序文脈の断絶防止（関連サービス文脈拡張機構の導入）。
-- [ ] **DEFECT-INFRA-04**: `tools/scripts/run_kintai_pipeline.ps1` - `Start-Job` 並行実行時の監査領収書（ログ）書き込み競合・上書き防止および完全プロセスID分離。
+- [x] **DEFECT-INFRA-04**: `tools/scripts/run_kintai_pipeline.ps1` - `Start-Job` 並行実行時の監査領収書（ログ）書き込み競合・上書き防止およびプロファイル/エンジンハッシュ入りキャッシュ分離。
 - [ ] **DEFECT-INFRA-05**: `tools/scripts/run_kintai_pipeline.ps1` - 当日スプリント新規差分欠陥とレガシー・将来バックログ欠陥の自動トリアージ分類（開発者疲弊・過度なビルド遮断の防止）。
-- [ ] **DEFECT-INFRA-06**: `tools/scripts/run_kintai_pipeline.ps1` - AI外部API／リモートGPUタイムアウト・オフライン時におけるL4ゲートの極端遮断（Blocked-Terminator）に対するフェイルオーバーポリシー明示。
-- [ ] **DEFECT-INFRA-07**: `tools/scripts/call_ai.ps1` - Anthropic Claude 3.7 Sonnet の 8K 出力トークン上限超過（`CLAUDE_RESPONSE_TRUNCATED`）防止（Extended Thinking 抑制 / `budget_tokens` 制限および出力 JSON スキーマ軽量化）。
+- [x] **DEFECT-INFRA-06**: `tools/scripts/run_kintai_pipeline.ps1` / `qa_profile_loader.ps1` - AI外部API／リモートGPU障害・タイムアウト時におけるFail-Closedゲートおよびタイムアウト・自動ThinkLevel昇格ポリシーの明示。
+- [x] **DEFECT-INFRA-07**: `tools/scripts/call_ai.ps1` / `call_claude.ps1` - Anthropic Claude 出力トークン上限超過（`CLAUDE_RESPONSE_TRUNCATED`）防止（`max_tokens=16384` 標準化および `HERMES-CONTRACT-v2` JSON契約統一）。
 
 ### [Day 1: ベースライン統合・初期重大欠陥是正] `main` (10大欠陥 全数是正完了)
 - [x] **DEFECT-D1-01**: `PayrollService.java:105` - 休日割増35%/60%の計算ロジックがデッドコード化していた不具合の是正（DB DDL拡張および6引数 `calculateDailyPay` 完全結合）。

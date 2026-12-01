@@ -1,7 +1,7 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.3 (Day 1〜3 統合ベースライン・打刻ステートマシンおよび重大欠陥全数是正完了)  
-**最終更新日**: 2026-11-30  
+**文書バージョン**: v1.3.1 (Day 1〜3 統合ベースライン・QAパイプライン2層論理分離および欠陥是正反映)  
+**最終更新日**: 2026-12-01  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
 
@@ -159,6 +159,14 @@ flowchart LR
 ```
 
 - **Fail-Closedの鉄則**: P0/P1重大欠陥またはパースドリフト（`PARSE_DRIFT`）が1件でも検知された場合、ビルドおよびコミットを非ゼロ終了コードで遮断。
+- **契約統一および交差運用ガバナンス (`HERMES-CONTRACT-v2`)**:
+  - Qwen/Claude/Codex全プロバイダの出力スキーマを単一JSON契約（`HERMES-CONTRACT-v2`）へ統一し、Stage 1低リスクバッチ選別ではホスト付与ID（`F1..Fk`）およびSHA-256による1対1マニフェスト検証を実施（不整合時はバッチ全体をStage 2へFail-Closed昇格）。
+  - 自己監査バイアスを排除する交差運用モード（Mode 1 / Mode 2）において、`antigravity-review/v1` 監査領収書検証をFail-Closedゲート化。
+- **2層論理分離および境界防御 (`qa-profile.json` v1.1)**:
+  - プロジェクト固有設定（ビルドプリセット、対象拡張子、高リスクパターン、ドメイン別プロンプト、モデルタグ）を `qa-profile.json` へ分離し、`qa_profile_loader.ps1` にて自由引数（`command_args`）禁止・タイムアウト付き許可プリセット実行（`Invoke-DeterministicGatePreset`）およびWindows `ReparsePoint`/トラバーサル遮断（`Resolve-SafeRepoPath`）を強制。
+  - `Resolve-AutoThinkLevel` により、L1反復時は `off`、L2/ALL時は高リスクドメイン（`PAYROLL`/`SHIFT`/`ATTENDANCE`/`INFRA_QA`）・差分150行以上・高リスクキーワード（`FOR UPDATE`, `@Transactional`, `BigDecimal`, `ReparsePoint` 等）に基づき `low` へ決定論的に自動昇格。
+- **静的検証・サニタイズ回帰網**:
+  - `pre-commit` フックおよび `build.gradle`（`verifyZeroKorean` / `verifySanitization`）の対象を `tools/`、`.github/`、`qa-profile.json` へ拡張し、サニタイズ回帰テスト47件およびプロファイル受入テスト5件で常時検証。
 
 ---
 
@@ -194,6 +202,11 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-04) | `AttendanceService.java:283-299` | 修正申請時に他スタッフ・他店舗の `attendanceId` を指定して既存勤怠を不正に上書き可能なIDOR脆弱性 | 元データ所有者・所属店舗・勤務基準日の完全一致検証および給与確定チェック | 2026-11-30<br>(決定論的ゲート) | **PASS** |
 | **Medium** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-05) | `AttendanceService.java:419-426` | 修正申請承認時に更新対象の勤怠データが確定済み給与に属する場合の二重更新リスク | 更新対象エンティティの `isPayrollConfirmedForDate` および店舗ID再検証 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
 | **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-06) | `AttendanceService.java:151-155, 518-522` | 確定・支払済み給与期間に対する退勤打刻および管理者強制締め遮断ガードの欠落 | `handleClockOut` および `forceCloseAttendance` への給与確定遮断ガード配備 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-01 / 07) | `call_ai.ps1`, `call_claude.ps1`, `tools/prompts/*.md` | モデル別の出力形式不一致・`max_tokens`不足による出力途切れ・Mode 2領収書未検証リスク | `HERMES-CONTRACT-v2` JSON契約統一、`max_tokens=16384`標準化、Mode 2領収書Fail-Closedゲート実装 | 2026-12-01<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-02 / 04) | `tools/hooks/pre-commit`, `build.gradle`, `verify_sanitization.ps1` | 旧プロジェクト残骸（`VerifySRS.exe`）、`tools/`配下の静的検査漏れ、Git Bash環境での複数`git`配列エラー | `pre-commit`再構築、`verifyZeroKorean`/`verifySanitization`範囲拡張、Git Bash用`@(...)[0].Source`修正（回帰47件通過） | 2026-12-01<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-12-01<br>(設計交差監査 ARCH-01 / 02 / 03) | `qa-profile.json`, `qa_profile_loader.ps1`, `run_funnel_audit.ps1` | 自由引数（`command_args`）許容、Windows Junction/ReparsePoint経由のパス脱出、`.properties`/`.yaml`高リスク漏れ | 自由引数禁止（許可プリセット限定）、`Resolve-SafeRepoPath`によるReparsePoint遮断、拡張子・高リスク判定統一（受入5件通過） | 2026-12-01<br>(受入テスト・Qwen 27B) | **PASS** |
+| **High** | 2026-12-01<br>(ローカル27B監査 ADV-001 / 002) | `qa_profile_loader.ps1`, `run_kintai_pipeline.ps1` | `Invoke-DeterministicGatePreset`のタイムアウト未強制、Windows `\`区切りによる`INFRA_QA`正規表現不一致、`models`/`num_ctx`未検証 | `Start-Job`タイムアウトおよび出力500行上限強制、`/`正規化後のドメイン判定、`models`/`num_ctx`必須検証追加 | 2026-12-01<br>(ローカル27B・実機検証) | **PASS** |
+| **Medium** | 2026-12-01<br>(運用最適化 DEFECT-INFRA-06) | `run_funnel_audit.ps1`, `run_kintai_pipeline.ps1`, `qa_profile_loader.ps1` | 低リスクファイル単独送信によるレイテンシ増大、キャッシュキーの契約/設定変更未反映、手動`ThinkLevel`指定依存 | Stage 1マニフェスト1対1検証付きバッチ選別、プロフィール/エンジンハッシュ入りキャッシュキー、`Resolve-AutoThinkLevel`導入 | 2026-12-01<br>(スモーク・決定論的ゲート) | **PASS** |
 
 ---
 
@@ -221,6 +234,12 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **16** | 2026-12-01 13:39 | Day 3 修正後 決定論的ゲート全数通過 | Gradle 9.8.1 / JUnit 5 (77 tests: 76 passed, 1 Docker-skipped) | 29.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (8 tasks)` |
 | **17** | 2026-12-01 13:41 | Day 3 修正E2E バンドル監査 | Local Qwen 27B (RTX 5070 Ti) | 82.17s | 11,792 | 3,024 | 44.9 tps | **PASS** | `(local-archive: 20261201_044031_a6d256d6)` |
 | **18** | 2026-12-01 13:42 | Day 3 修正E2E クラウド監査 | OpenAI Codex (`gpt-6.2-sol`) | 18.50s | — | — | — | **PASS** | `(local-archive: 20261201_134148_28280_codex)` |
+| **19** | 2026-12-01 15:20 | 性能改善4案 交差レビュー | Local Qwen 27B / Codex (`gpt-6.2-astra`) | 48.24s / 49.56s | 5,571 | 2,086 | 46.4 tps | **PASS** | `(local-archive: perf_review)` |
+| **20** | 2026-12-01 15:24 | Stage 1 バッチ選別スモーク (2ファイル) | Local Qwen 27B (`think=off`) | 15.66s | 1,406 | 708 | 47.8 tps | **PASS** | `(local-archive: funnel_batch_smoke)` |
+| **21** | 2026-12-01 15:31 | QAエンジン2層設計書 交差レビュー | Local Qwen 27B / Codex (`gpt-6.2-astra`) | 56.08s / 90.32s | 4,011 | 2,512 | 46.8 tps | **WARN / FAIL** | `(local-archive: design_review -> v1.1)` |
+| **22** | 2026-12-01 16:06 | Phase 1 コア・プロフィール監査 (Chunk 1) | Local Qwen 27B (`think=low`) | 288.50s | 9,184 | 12,507 | 44.2 tps | **FAIL -> PASS** | `(local-archive: 20261201_070142_c2eb9810)` |
+| **23** | 2026-12-01 16:10 | Phase 1 連携差分監査 (Chunk 2) | Local Qwen 27B (`think=low`) | 209.82s | 10,015 | 9,038 | 44.3 tps | **FAIL -> PASS** | `(local-archive: 20261201_070639_ee1a67b8)` |
+| **24** | 2026-12-01 16:11 | Phase 1 是正後 決定論的・受入ゲート | Gradle 9.8.1 / QA Profile Gate (5/5) / Sanitization (47/47) | 12.71s | — | — | — | **PASS** | `BUILD SUCCESSFUL (8 tasks)` |
 
 ---
 

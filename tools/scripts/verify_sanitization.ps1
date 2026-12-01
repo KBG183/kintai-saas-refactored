@@ -222,7 +222,7 @@ try {
         $TargetDir = Join-Path $PSScriptRoot '../..'
     }
     $projectRoot = (Resolve-Path -LiteralPath $TargetDir).Path
-    $gitPath = (Get-Command git -CommandType Application -ErrorAction Stop).Source
+    $gitPath = @(Get-Command git -CommandType Application -ErrorAction Stop)[0].Source
 
     $prefix = $utf8.GetString((Invoke-RepoGit @('rev-parse', '--show-prefix')))
     if ($prefix.TrimEnd([char]13, [char]10).Length -ne 0) {

@@ -231,7 +231,7 @@ tasks.register('verifyZeroKorean') {
 		scanTree(file('docs'), ['**/*.md'], ['audit_runs/**', '**/audit_runs/**'])
 		scanTree(file('tools'), ['**/*.ps1', '**/*.md', '**/*.sh'])
 		scanTree(file('.github'), ['**/*.yml', '**/*.yaml'])
-		['build.gradle', 'README.md', 'GEMINI.md', 'AGENTS.md'].each { n ->
+		['build.gradle', 'README.md', 'GEMINI.md', 'AGENTS.md', 'qa-profile.json'].each { n ->
 			def f = file(n)
 			if (f.exists()) {
 				def lines = f.readLines('UTF-8')
@@ -281,7 +281,7 @@ tasks.register('verifySanitization') {
 		scanTree(file('docs'), ['**/*.md'], ['audit_runs/**', '**/audit_runs/**'])
 		scanTree(file('tools'), ['**/*.ps1', '**/*.md', '**/*.sh'])
 		scanTree(file('.github'), ['**/*.yml', '**/*.yaml', '**/*.md'])
-		['README.md', 'GEMINI.md', 'AGENTS.md'].each { n ->
+		['README.md', 'GEMINI.md', 'AGENTS.md', 'qa-profile.json'].each { n ->
 			def f = file(n)
 			if (f.exists()) scanLines(f)
 		}
