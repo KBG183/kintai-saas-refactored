@@ -20,7 +20,7 @@ param(
     [string]$Model = "claude-sonnet-5-5",
 
     [Parameter(Mandatory = $false)]
-    [int]$MaxTokens = 8192,
+    [int]$MaxTokens = 16384,
 
     [Parameter(Mandatory = $false)]
     [int]$TimeoutSeconds = 180,
@@ -37,8 +37,10 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $unifiedRunner = Join-Path $scriptDir "call_ai.ps1"
 
 $runnerParams = @{
-    Provider = "Claude"
-    Model    = $Model
+    Provider       = "Claude"
+    Model          = $Model
+    MaxTokens      = $MaxTokens
+    TimeoutSeconds = $TimeoutSeconds
 }
 if ($Prompt) { $runnerParams["Prompt"] = $Prompt }
 if ($PromptFile) { $runnerParams["PromptFile"] = $PromptFile }

@@ -28,6 +28,13 @@ param(
     [string]$SystemPrompt = "",
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet("off", "low", "medium", "xhigh")]
+    [string]$ThinkLevel = "off",
+
+    [Parameter(Mandatory = $false)]
+    [int]$MaxTokens = 16384,
+
+    [Parameter(Mandatory = $false)]
     [int]$TimeoutSeconds = 180,
 
     [Parameter(Mandatory = $false)]
@@ -138,7 +145,12 @@ try {
             $stderrTask = $proc.StandardError.ReadToEndAsync()
 
             # Async Stdin byte stream write to avoid deadlock and ANSI corruption
-            $promptBytes = [System.Text.Encoding]::UTF8.GetBytes($finalPrompt)
+            $codexStdinText = if (-not [string]::IsNullOrWhiteSpace($SystemPrompt)) {
+                "### SYSTEM INSTRUCTIONS:`n$SystemPrompt`n`n### TASK:`n$finalPrompt"
+            } else {
+                $finalPrompt
+            }
+            $promptBytes = [System.Text.Encoding]::UTF8.GetBytes($codexStdinText)
             $writeTask = $proc.StandardInput.BaseStream.WriteAsync($promptBytes, 0, $promptBytes.Length)
             $writeCompleted = $writeTask.Wait($TimeoutSeconds * 1000)
             if (-not $writeCompleted) {
@@ -196,7 +208,7 @@ try {
 
             $reqObj = @{
                 model = $effectiveModel
-                max_tokens = 8192
+                max_tokens = $MaxTokens
                 thinking = @{
                     type = "adaptive"
                 }
@@ -246,9 +258,14 @@ try {
             # Stop Reason Validation: Strictly require confirmed termination
             $stopReason = $response.stop_reason
             if ($stopReason -eq "max_tokens") {
-                throw "CLAUDE_RESPONSE_TRUNCATED: Anthropic Claude response reached max_tokens (8192) and was truncated. Incomplete audit output is rejected (Fail-Closed, G1 Guard)."
+                throw "CLAUDE_RESPONSE_TRUNCATED: Anthropic Claude response reached max_tokens ($MaxTokens) and was truncated. Incomplete audit output is rejected (Fail-Closed, G1 Guard)."
             } elseif (-not $stopReason -or ($stopReason -ne "end_turn" -and $stopReason -ne "stop_sequence")) {
                 throw "CLAUDE_ABNORMAL_STOP: Response stopped abnormally or incomplete with reason: '$stopReason'"
+            }
+            $usageSummary = if ($response.usage) {
+                "in=$($response.usage.input_tokens),out=$($response.usage.output_tokens)"
+            } else {
+                "usage=n/a"
             }
 
             if ([string]::IsNullOrWhiteSpace($outputText)) {
@@ -264,9 +281,10 @@ try {
                 throw "SCRIPT_NOT_FOUND: Global audit engine not found: $hermesScript"
             }
             $qwenOut = Join-Path $runDir "qwen_output.md"
+            $hermesOutDir = Join-Path $runDir "hermes"
             if (Test-Path $qwenOut) { Remove-Item $qwenOut -Force }
 
-            $hermesArgs = @("-TargetFile", $targetPromptPath, "-OutputFile", $qwenOut, "-Model", $effectiveModel, "-AuditMode", "STANDARD")
+            $hermesArgs = @("-TargetFile", $targetPromptPath, "-OutputDir", $hermesOutDir, "-OutputFile", $qwenOut, "-Model", $effectiveModel, "-AuditMode", "STANDARD", "-ThinkLevel", $ThinkLevel)
             if (-not [string]::IsNullOrWhiteSpace($SystemPrompt)) {
                 $hermesArgs += @("-SystemPromptOverride", $SystemPrompt)
             }
@@ -274,6 +292,11 @@ try {
             $qwenExit = $LASTEXITCODE
             if ($qwenExit -ne 0) {
                 throw "QWEN_EXECUTION_ERROR: audit_with_hermes.ps1 failed with exit code $qwenExit"
+            }
+
+            $hermesReportJson = Join-Path $hermesOutDir "report.json"
+            if (Test-Path $hermesReportJson) {
+                Write-Output "[HERMES_REPORT_JSON] $hermesReportJson"
             }
 
             if (Test-Path $qwenOut) {
@@ -333,10 +356,11 @@ try {
     $extractedFindings = @()
     $structuredVerdictFound = $false
 
-    # Priority 1: Structured JSON Block (Minimal 5-Token {"verdict": "PASS"} Contract or Full Findings Schema)
+    # Priority 1: Structured JSON Block (Last fenced JSON object or array)
     $jsonCandidate = $null
-    if ($outputText -match '(?s)```json\s*(\{[\s\S]*?\})\s*```') {
-        $jsonCandidate = $matches[1]
+    $jsonMatches = [regex]::Matches($outputText, '(?s)```json\s*([\{\[][\s\S]*?[\}\]])\s*```')
+    if ($jsonMatches.Count -gt 0) {
+        $jsonCandidate = $jsonMatches[$jsonMatches.Count - 1].Groups[1].Value
     } elseif ($outputText -match '(?s)(?:^|\n)\s*(\{[\s\r\n]*"(?:verdict|findings)"[\s\S]*?\})\s*(?:$|\n)') {
         $jsonCandidate = $matches[1]
     }
@@ -344,23 +368,33 @@ try {
     if ($jsonCandidate) {
         try {
             $parsedJson = $jsonCandidate | ConvertFrom-Json
-            if ($null -ne $parsedJson.PSObject.Properties['findings']) {
-                $extractedFindings = @($parsedJson.findings)
+            if ($parsedJson -is [array]) {
+                $extractedFindings = @($parsedJson)
+                if ($extractedFindings.Count -eq 0) {
+                    $detectedVerdict = "PASS"
+                } else {
+                    $detectedVerdict = "WARN"
+                }
+                $structuredVerdictFound = $true
             } else {
-                $extractedFindings = @()
-            }
-            if ($parsedJson.verdict) {
-                $vStr = $parsedJson.verdict.ToString().ToUpperInvariant()
-                if ($vStr -match '^(PASS|WARN|HOLD|FAIL)$') {
-                    $detectedVerdict = $vStr
+                if ($null -ne $parsedJson.PSObject.Properties['findings']) {
+                    $extractedFindings = @($parsedJson.findings)
+                } else {
+                    $extractedFindings = @()
+                }
+                if ($parsedJson.verdict) {
+                    $vStr = $parsedJson.verdict.ToString().ToUpperInvariant()
+                    if ($vStr -match '^(PASS|WARN|HOLD|FAIL)$') {
+                        $detectedVerdict = $vStr
+                        $structuredVerdictFound = $true
+                    }
+                } elseif ($extractedFindings.Count -eq 0) {
+                    $detectedVerdict = "PASS"
+                    $structuredVerdictFound = $true
+                } else {
+                    $detectedVerdict = "WARN"
                     $structuredVerdictFound = $true
                 }
-            } elseif ($extractedFindings.Count -eq 0) {
-                $detectedVerdict = "PASS"
-                $structuredVerdictFound = $true
-            } else {
-                $detectedVerdict = "WARN"
-                $structuredVerdictFound = $true
             }
         } catch {}
     }
@@ -395,7 +429,7 @@ try {
                 $fVerdict = $f['verdict'].ToString().ToUpperInvariant()
             }
         }
-        if (($sev -eq "P0" -or $sev -eq "P1") -and ($fVerdict -ne "PASS" -and $fVerdict -ne "RESOLVED")) { $p0p1Count++ }
+        if (($sev -match '^(P0|P1|CRITICAL|HIGH)$') -and ($fVerdict -ne "PASS" -and $fVerdict -ne "RESOLVED")) { $p0p1Count++ }
     }
 
     if ($p0p1Count -gt 0) {
@@ -417,18 +451,6 @@ try {
     $permRaw = Join-Path $permanentRunDir "raw_response.json"
     [System.IO.File]::WriteAllText($permReport, $outputText, [System.Text.Encoding]::UTF8)
     if ($allLogs) { [System.IO.File]::WriteAllText($permRaw, $allLogs, [System.Text.Encoding]::UTF8) }
-
-    $helperModule = Join-Path $scriptDir "AuditVerdictHelper.psm1"
-    if (Test-Path $helperModule) {
-        Import-Module $helperModule -Force
-        $targetRawPath = if (Test-Path $permRaw) { $permRaw } else { $permReport }
-        New-AuditVerdictSidecar -OutputDir $permanentRunDir `
-            -Auditor $Provider.ToLowerInvariant() `
-            -RunId "${runTimestamp}_$($Provider.ToLowerInvariant())" `
-            -RawResponsePath $targetRawPath `
-            -Verdict $detectedVerdict `
-            -Findings $extractedFindings | Out-Null
-    }
 
     # Atomic Manifest Marker (Guarantees Write Completion)
     $manifest = [ordered]@{
@@ -459,7 +481,8 @@ try {
     if (Test-Path $dailyAuditLogDir) {
         $dailyAuditLogPath = Join-Path $dailyAuditLogDir "daily_audit_temp.log"
         $targetLabel = if ($ContextFile) { [System.IO.Path]::GetFileName($ContextFile) } else { "inline-prompt" }
-        $logEntry = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') | AI-RUNNER | $targetLabel | $($Provider.ToLowerInvariant()):$Model | $($sw.Elapsed.TotalSeconds.ToString('F2'))s | Verdict:$detectedVerdict | Findings:$($extractedFindings.Count)]`r`n"
+        $usageNote = if ($usageSummary) { " | $usageSummary" } else { "" }
+        $logEntry = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') | AI-RUNNER | $targetLabel | $($Provider.ToLowerInvariant()):$effectiveModel | $($sw.Elapsed.TotalSeconds.ToString('F2'))s | Verdict:$detectedVerdict | Findings:$($extractedFindings.Count)$usageNote]`r`n"
         [System.IO.File]::AppendAllText($dailyAuditLogPath, $logEntry, [System.Text.Encoding]::UTF8)
     }
 

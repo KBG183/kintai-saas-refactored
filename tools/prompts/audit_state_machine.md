@@ -43,27 +43,31 @@
 
 ---
 
-## 3. 出力フォーマット（厳格遵守）
+## 3. 出力フォーマット（厳格遵守・HERMES-CONTRACT-v2）
 - 冗長な解説、前置き・後書きは一切出力せず、2000トークン以内で簡潔に出力してください。
-- 欠陥が存在しない（完全準拠）の場合は、表の代わりに「VERDICT: PASS」と記述し、JSONブロックには空配列 `[]` を出力してください。
-- 欠陥が存在する場合は、Markdown表に続けて、機械検証用の構造化Finding JSONブロックを必ず出力してください。
+- 欠陥が存在しない（完全準拠）の場合は、「VERDICT: PASS」と記述し、末尾のJSONブロックは `{"verdict":"PASS","findings":[]}` を出力してください。
+- 欠陥が存在する場合は、Markdown表に続けて、末尾に単一のJSONオブジェクトを出力してください（重大度は `P0` / `P1` / `P2` / `Info` を使用）。
 
-| Finding ID | Audit Item | Severity (CRITICAL/HIGH/MEDIUM/LOW) | Verdict (PASS / WARN / FAIL) | Code Line & Evidence | Detailed Analysis & Remediation |
+| Finding ID | Audit Item | Severity (P0/P1/P2/Info) | Verdict (PASS / WARN / FAIL / N/A) | Code & Test Evidence | Detailed Analysis & Remediation |
 |---|---|---|---|---|---|
 
 ```json
-[
-  {
-    "finding_id": "STATE-01",
-    "role": "STATE_MACHINE",
-    "file_line": "RelativePath.java:L123",
-    "assertion": "具体的な状態マシン欠陥の主張",
-    "failure_scenario": {
-      "input": "具体的な打刻順序や連打操作",
-      "wrong_result": "不正な状態遷移・二重レコード発生"
-    },
-    "severity": "CRITICAL",
-    "verdict": "FAIL"
-  }
-]
+{
+  "verdict": "FAIL",
+  "findings": [
+    {
+      "finding_id": "STATE-01",
+      "role": "STATE_MACHINE",
+      "file_line": "RelativePath.java:L123",
+      "severity": "P0",
+      "verdict": "FAIL",
+      "evidence": "[RelativePath.java:L123] ...",
+      "assertion": "具体的な状態マシン欠陥の主張",
+      "failure_scenario": {
+        "input": "具体的な打刻順序や連打操作",
+        "wrong_result": "不正な状態遷移・二重レコード発生"
+      }
+    }
+  ]
+}
 ```

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     KINTAI 4-Role Local AI Multi-Auditor Pipeline (run_local_multi_audit.ps1)
 .DESCRIPTION
@@ -25,7 +25,11 @@ param(
     [string]$OutputDir = "",
 
     [Parameter(Mandatory = $false)]
-    [string]$Model = "qwen3.8:27b"
+    [string]$Model = "qwen27b:latest",
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet("off", "low", "medium", "xhigh")]
+    [string]$ThinkLevel = "off"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -197,7 +201,8 @@ foreach ($roleKey in $roleAssignments.Keys) {
             -OutputDir $roleBundleDir `
             -OutputFile $roleOutputFile `
             -SystemPromptOverride $rolePrompt `
-            -Model $Model
+            -Model $Model `
+            -ThinkLevel $ThinkLevel
         
         $hermesExit = $LASTEXITCODE
         if ($hermesExit -ne 0) {
@@ -212,31 +217,48 @@ foreach ($roleKey in $roleAssignments.Keys) {
         $roleMetrics[$roleInfo.Name] = "${duration}s ($($rFiles.Count) files)"
         Write-Host "  [DONE] $($roleInfo.Name) completed in ${duration}s" -ForegroundColor Green
 
-        # Harvest findings and validate JSON schema strictly (Fail-Closed)
-        if (-not (Test-Path $roleOutputFile)) {
-            $errMsg = "$($roleInfo.Name) produced no output report file."
-            $engineFailures.Add($errMsg)
-            continue
-        }
-
-        $rawText = [System.IO.File]::ReadAllText($roleOutputFile, [System.Text.Encoding]::UTF8)
-        if ($rawText -match '(?s)```json\s*(\[\s*\{.*?\}\s*\])\s*```') {
+        # Harvest findings from report.json + .done as primary SSOT, with markdown fallback
+        $roleReportJson = Join-Path $roleBundleDir "report.json"
+        $roleDone = Join-Path $roleBundleDir ".done"
+        if ((Test-Path $roleDone) -and (Test-Path $roleReportJson)) {
             try {
-                $parsed = $matches[1] | ConvertFrom-Json
-                foreach ($item in $parsed) {
-                    $allFindings.Add($item)
+                $rObj = [System.IO.File]::ReadAllText($roleReportJson, [System.Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
+                if ($rObj.done_reason -cne "stop") {
+                    $engineFailures.Add("$($roleInfo.Name) truncated: done_reason=$($rObj.done_reason)")
+                } elseif ($rObj.findings -is [array] -and $rObj.findings.Count -gt 0) {
+                    foreach ($item in $rObj.findings) { $allFindings.Add($item) }
+                } else {
+                    Write-Host "  [CLEAN] $($roleInfo.Name) returned 0 findings (report.json VERDICT: $($rObj.verdict))." -ForegroundColor Green
                 }
             } catch {
-                $errMsg = "$($roleInfo.Name) JSON schema parsing failed: $($_.Exception.Message)"
+                $errMsg = "$($roleInfo.Name) report.json parse failed: $($_.Exception.Message)"
                 Write-Host "  [FAIL] $errMsg" -ForegroundColor Red
                 $engineFailures.Add($errMsg)
             }
-        } elseif ($rawText -match '(?s)```json\s*\[\s*\]\s*```' -or $rawText -match '(?i)verdict[\s\*:]+pass') {
-            Write-Host "  [CLEAN] $($roleInfo.Name) returned 0 findings (VERDICT: PASS)." -ForegroundColor Green
-        } else {
-            $errMsg = "$($roleInfo.Name) output missing structured JSON block and clean verdict."
-            Write-Host "  [FAIL] $errMsg" -ForegroundColor Red
+        } elseif (-not (Test-Path $roleOutputFile)) {
+            $errMsg = "$($roleInfo.Name) produced no output report file."
             $engineFailures.Add($errMsg)
+            continue
+        } else {
+            $rawText = [System.IO.File]::ReadAllText($roleOutputFile, [System.Text.Encoding]::UTF8)
+            $jsonMatches = [regex]::Matches($rawText, '(?s)```json\s*([\{\[][\s\S]*?[\}\]])\s*```')
+            if ($jsonMatches.Count -gt 0) {
+                try {
+                    $parsed = $jsonMatches[$jsonMatches.Count - 1].Groups[1].Value | ConvertFrom-Json
+                    $items = if ($parsed -is [array]) { $parsed } elseif ($parsed.findings -is [array]) { $parsed.findings } else { @() }
+                    foreach ($item in $items) { $allFindings.Add($item) }
+                } catch {
+                    $errMsg = "$($roleInfo.Name) JSON schema parsing failed: $($_.Exception.Message)"
+                    Write-Host "  [FAIL] $errMsg" -ForegroundColor Red
+                    $engineFailures.Add($errMsg)
+                }
+            } elseif ($rawText -match '(?i)verdict[\s\*:]+pass') {
+                Write-Host "  [CLEAN] $($roleInfo.Name) returned 0 findings (VERDICT: PASS)." -ForegroundColor Green
+            } else {
+                $errMsg = "$($roleInfo.Name) output missing structured JSON block and clean verdict."
+                Write-Host "  [FAIL] $errMsg" -ForegroundColor Red
+                $engineFailures.Add($errMsg)
+            }
         }
     } catch {
         $errMsg = "$($roleInfo.Name) invocation exception: $($_.Exception.Message)"

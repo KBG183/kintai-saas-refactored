@@ -229,21 +229,16 @@ tasks.register('verifyZeroKorean') {
 		}
 		scanTree(file('src'), ['**/*.java', '**/*.xml', '**/*.sql', '**/*.html', '**/*.yaml', '**/*.yml'])
 		scanTree(file('docs'), ['**/*.md'], ['audit_runs/**', '**/audit_runs/**'])
-		def pipelineScript = file('tools/scripts/run_kintai_pipeline.ps1')
-		if (pipelineScript.exists()) {
-			def lines = pipelineScript.readLines('UTF-8')
-			for (int i = 0; i < lines.size(); i++) {
-				if (lines[i] =~ koreanPattern) {
-					violations.add("tools/scripts/run_kintai_pipeline.ps1:L${i + 1}: ${lines[i].trim()}")
-				}
-			}
-		}
-		def buildGradleFile = file('build.gradle')
-		if (buildGradleFile.exists()) {
-			def lines = buildGradleFile.readLines('UTF-8')
-			for (int i = 0; i < lines.size(); i++) {
-				if (lines[i] =~ koreanPattern) {
-					violations.add("build.gradle:L${i + 1}: ${lines[i].trim()}")
+		scanTree(file('tools'), ['**/*.ps1', '**/*.md', '**/*.sh'])
+		scanTree(file('.github'), ['**/*.yml', '**/*.yaml'])
+		['build.gradle', 'README.md', 'GEMINI.md', 'AGENTS.md'].each { n ->
+			def f = file(n)
+			if (f.exists()) {
+				def lines = f.readLines('UTF-8')
+				for (int i = 0; i < lines.size(); i++) {
+					if (lines[i] =~ koreanPattern) {
+						violations.add("${n}:L${i + 1}: ${lines[i].trim()}")
+					}
 				}
 			}
 		}

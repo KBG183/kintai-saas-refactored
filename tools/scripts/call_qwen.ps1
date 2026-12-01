@@ -26,6 +26,10 @@ param(
     [int]$Seed = 42,
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet("off", "low", "medium", "xhigh")]
+    [string]$ThinkLevel = "off",
+
+    [Parameter(Mandatory = $false)]
     [switch]$Quiet
 )
 
@@ -40,9 +44,11 @@ $runnerParams = @{
     Provider       = "Qwen"
     Model          = $Model
     TimeoutSeconds = $TimeoutSeconds
+    ThinkLevel     = $ThinkLevel
 }
 if ($Prompt) { $runnerParams["Prompt"] = $Prompt }
 if ($PromptFile) { $runnerParams["PromptFile"] = $PromptFile }
+if ($System) { $runnerParams["SystemPrompt"] = $System }
 if ($Quiet) { $runnerParams["Quiet"] = $true }
 
 & powershell -ExecutionPolicy Bypass -File $unifiedRunner @runnerParams
