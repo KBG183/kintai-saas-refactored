@@ -43,4 +43,6 @@ docs/audit_runs/
 docs/daily_audit_temp.log
 audit/runs/*
 !audit/runs/.gitkeep
+audit/cache/
+*.exe
 

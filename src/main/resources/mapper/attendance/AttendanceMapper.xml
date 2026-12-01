@@ -89,7 +89,8 @@
 
     <update id="updateAttendance">
         UPDATE attendance
-        SET clock_out_at = #{clockOutAt},
+        SET clock_in_at = #{clockInAt},
+            clock_out_at = #{clockOutAt},
             break_start_at = #{breakStartAt},
             break_end_at = #{breakEndAt},
             total_break_minutes = #{totalBreakMinutes},

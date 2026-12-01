@@ -4,6 +4,7 @@ import com.example.kintai.domain.attendance.dto.*;
 import com.example.kintai.domain.attendance.service.AttendanceService;
 import com.example.kintai.global.common.ApiResponse;
 import com.example.kintai.global.security.CustomUserDetails;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -29,11 +30,15 @@ public class AttendanceApiController {
      */
     @PostMapping("/punch")
     public ResponseEntity<ApiResponse<AttendanceDto>> punch(
-            @RequestBody AttendancePunchDto punchDto,
+            @Valid @RequestBody AttendancePunchDto punchDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        if (userDetails != null && userDetails.getStoreStaffId() != null) {
-            punchDto.setStoreStaffId(userDetails.getStoreStaffId());
+        if (userDetails == null || userDetails.getStoreStaffId() == null) {
+            throw new org.springframework.security.access.AccessDeniedException("スタッフ認証セッションが必要です。");
+        }
+        punchDto.setStoreStaffId(userDetails.getStoreStaffId());
+        if (userDetails.getStoreId() != null) {
+            punchDto.setStoreId(userDetails.getStoreId());
         }
         AttendanceDto result = attendanceService.punch(punchDto);
         return ResponseEntity.ok(ApiResponse.ok("打刻が完了しました。", result));
@@ -50,14 +55,16 @@ public class AttendanceApiController {
         if (userDetails == null) {
             throw new org.springframework.security.access.AccessDeniedException("認証セッションが存在しません。");
         }
-        Long targetStaffId = userDetails.getStoreStaffId();
+        AttendanceDto active;
         if ("ROLE_OWNER".equals(userDetails.getRole()) && storeStaffId != null) {
-            targetStaffId = storeStaffId;
-        } else if (targetStaffId == null) {
-            throw new org.springframework.security.access.AccessDeniedException("所属スタッフ情報が存在しません。");
+            active = attendanceService.getActiveAttendanceForOwner(storeStaffId, userDetails.getMemberId());
+        } else {
+            Long targetStaffId = userDetails.getStoreStaffId();
+            if (targetStaffId == null) {
+                throw new org.springframework.security.access.AccessDeniedException("所属スタッフ情報が存在しません。");
+            }
+            active = attendanceService.getActiveAttendance(targetStaffId);
         }
-
-        AttendanceDto active = attendanceService.getActiveAttendance(targetStaffId);
         return ResponseEntity.ok(ApiResponse.ok(active));
     }
 
@@ -66,7 +73,7 @@ public class AttendanceApiController {
      */
     @PostMapping("/mod-request")
     public ResponseEntity<ApiResponse<Long>> requestModification(
-            @RequestBody AttendanceModRequestDto requestDto,
+            @Valid @RequestBody AttendanceModRequestDto requestDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         if (userDetails == null || userDetails.getStoreStaffId() == null) {
@@ -110,7 +117,7 @@ public class AttendanceApiController {
     @PostMapping("/mod-requests/{modRequestId}/review")
     public ResponseEntity<ApiResponse<Void>> reviewModification(
             @PathVariable("modRequestId") Long modRequestId,
-            @RequestBody AttendanceModReviewDto reviewDto,
+            @Valid @RequestBody AttendanceModReviewDto reviewDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
@@ -119,5 +126,26 @@ public class AttendanceApiController {
         Long reviewerId = userDetails.getMemberId();
         attendanceService.reviewModification(modRequestId, reviewerId, reviewDto);
         return ResponseEntity.ok(ApiResponse.ok("審査処理が完了しました。", null));
+    }
+
+    /**
+     * 未退勤勤怠の管理者強制締め API（店長・オーナー用）
+     */
+    @PostMapping("/{attendanceId}/force-close")
+    public ResponseEntity<ApiResponse<AttendanceDto>> forceCloseAttendance(
+            @PathVariable("attendanceId") Long attendanceId,
+            @Valid @RequestBody AttendanceForceCloseDto forceCloseDto,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
+            throw new org.springframework.security.access.AccessDeniedException("オーナー権限が必要です。");
+        }
+        AttendanceDto closed = attendanceService.forceCloseAttendance(
+                attendanceId,
+                userDetails.getMemberId(),
+                forceCloseDto.getAdminReason(),
+                forceCloseDto.getForcedClockOutAt()
+        );
+        return ResponseEntity.ok(ApiResponse.ok("強制締め処理が完了しました。", closed));
     }
 }

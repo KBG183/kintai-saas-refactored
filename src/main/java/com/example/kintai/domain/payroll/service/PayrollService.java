@@ -317,7 +317,7 @@ public class PayrollService {
             }
         }
 
-        payrollMapper.updatePayrollStatusConfirm(payrollId, LocalDateTime.now());
+        payrollMapper.updatePayrollStatusConfirm(payrollId, com.example.kintai.global.common.TimeUtils.nowJst());
     }
 
     /**
@@ -343,7 +343,7 @@ public class PayrollService {
             throw new IllegalStateException("確定(CONFIRMED)状態の給与データのみ支払処理が可能です。(現在の状態: " + existing.getPayrollStatus() + ")");
         }
 
-        int updated = payrollMapper.updatePayrollStatusPaid(payrollId, LocalDateTime.now());
+        int updated = payrollMapper.updatePayrollStatusPaid(payrollId, com.example.kintai.global.common.TimeUtils.nowJst());
         if (updated == 0) {
             throw new IllegalStateException("給与支払ステータスの更新に失敗しました。既に支払済か競合が発生しています。(ID: " + payrollId + ")");
         }

@@ -49,6 +49,24 @@ tasks.named('test') {
 	// Datasource credentials are mandatory at runtime; tests receive placeholder values only (no real DB access in unit tests).
 	environment 'DB_USER', System.getenv('DB_USER') ?: 'test'
 	environment 'DB_PASSWORD', System.getenv('DB_PASSWORD') ?: 'test'
+
+	def requireMysql = project.hasProperty('requireMysql') && project.property('requireMysql').toString().toBoolean()
+	def mysqlExecuted = 0
+	def mysqlSkipped = 0
+	afterTest { desc, result ->
+		if (desc.className?.contains('RealMySQLContainerVerificationTest')) {
+			if (result.resultType == TestResult.ResultType.SKIPPED) {
+				mysqlSkipped++
+			} else {
+				mysqlExecuted++
+			}
+		}
+	}
+	doLast {
+		if (requireMysql && (mysqlExecuted == 0 || mysqlSkipped > 0)) {
+			throw new GradleException("requireMysql=true gate failed: RealMySQLContainerVerificationTest executed=${mysqlExecuted}, skipped=${mysqlSkipped}. Docker/MySQL verification is mandatory.")
+		}
+	}
 }
 
 tasks.register('verifyMyBatisSqlSafety') {

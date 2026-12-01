@@ -1,9 +1,12 @@
 package com.example.kintai.domain.attendance.dto;
 
+import jakarta.validation.constraints.NotBlank;
+
 public class AttendancePunchDto {
     private Long storeId;
     private Long storeStaffId;
     private String qrToken;
+    @NotBlank(message = "打刻種別を指定してください。")
     private String punchType; // CLOCK_IN, CLOCK_OUT, BREAK_START, BREAK_END
 
     public AttendancePunchDto() {}

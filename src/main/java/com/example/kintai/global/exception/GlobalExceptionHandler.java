@@ -21,6 +21,13 @@ public class GlobalExceptionHandler {
                 .body(ApiResponse.fail(errorMessage));
     }
 
+    // 認可例外 (AccessDeniedException) のハンドリング
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDeniedException(org.springframework.security.access.AccessDeniedException ex) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(ApiResponse.fail(ex.getMessage()));
+    }
+
     // ビジネスロジック例外 (IllegalArgumentException / IllegalStateException) のハンドリング
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<ApiResponse<Void>> handleBusinessException(RuntimeException ex) {

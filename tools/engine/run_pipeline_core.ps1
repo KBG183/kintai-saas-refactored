@@ -29,6 +29,9 @@ param(
     [switch] $SkipBuild = $false,
 
     [Parameter(Mandatory = $false)]
+    [int] $TimeoutSeconds = 180,
+
+    [Parameter(Mandatory = $false)]
     [string] $HumanOverrideReason = ""
 )
 
@@ -305,8 +308,14 @@ Output structured review in English:
             $jobs += Start-Job -ScriptBlock $runProviderBlock -ArgumentList $callAiScript, $prov, $promptFile, $contextFile, $modelArg, $cacheFile
         }
 
+        $null = Wait-Job -Job $jobs -Timeout $TimeoutSeconds
         foreach ($j in $jobs) {
-            $jobOutputs = Receive-Job -Job $j -Wait
+            if ($j.State -eq 'Running') {
+                Stop-Job -Job $j -ErrorAction SilentlyContinue
+                Remove-Job -Job $j -Force -ErrorAction SilentlyContinue
+                continue
+            }
+            $jobOutputs = Receive-Job -Job $j
             $statusObj = $jobOutputs | Where-Object { $null -ne $_ -and ($_.PSObject.Properties['Provider'] -ne $null) } | Select-Object -Last 1
             if ($null -ne $statusObj) {
                 $resultsMap[$statusObj.Provider] = $statusObj

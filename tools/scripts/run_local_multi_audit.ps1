@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     KINTAI 4-Role Local AI Multi-Auditor Pipeline (run_local_multi_audit.ps1)
 .DESCRIPTION

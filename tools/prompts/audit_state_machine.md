@@ -29,6 +29,9 @@
 - [ ] シフト状態は `DRAFT → PUBLISHED → CONFIRMED` の不可逆遷移を遵守しているか。
 - [ ] `CONFIRMED`（確定済み）シフトに対する無認可な変更が拒否されているか。
 
+### ⑤ テスト実効性検証 (Test Effectiveness)
+- [ ] 変更された状態遷移や Mapper XML・DB 制約（`CHECK` 等）に対し、Mock のみに依存せず境界値（60秒未満休憩等）や実 SQL 更新結果を検証する具体的なテストが存在するか。
+
 ---
 
 ## 2. 偽陽性防止ルール (Do NOT Flag)

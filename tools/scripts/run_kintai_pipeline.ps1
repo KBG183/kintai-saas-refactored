@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     KINTAI Project 3 Unified Hybrid AI QA Pipeline v2.0 (run_kintai_pipeline.ps1)
 .DESCRIPTION
@@ -38,6 +38,9 @@ param(
 
     [Parameter(Mandatory = $false)]
     [switch]$SkipQwen = $false,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$FullAudit = $false,
 
     [Parameter(Mandatory = $false)]
     [int]$TimeoutSeconds = 180,
@@ -477,7 +480,7 @@ if ($isL1Only) {
     if ($Mode -eq 2) {
         Write-Host "  [FAN-OUT] Mode 2 Active: Skipping Codex in Reviewer Quorum (Author: Codex, Reviewer: Antigravity)..." -ForegroundColor Yellow
         $pipelineResults["Stage 3: Codex"] = "SKIPPED_MODE2_AUTHOR"
-        $pipelineResults["Stage 3: Antigravity"] = "PASS (Reviewer Quorum Active)"
+        $pipelineResults["Stage 3: Antigravity"] = "MANUAL_REVIEW_REQUIRED (Mode 2)"
     } elseif ($TargetAI -ne "ALL" -and $TargetAI -ne "Codex") {
         $codexModelTag = "gpt-6.2-sol"
         $codexCache = Test-AtomicCache "Codex" $codexModelTag $bundleHash

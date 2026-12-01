@@ -114,16 +114,45 @@ foreach ($hf in $highRiskFiles) { $promotedToStage2.Add($hf) }
 if ($lowRiskFiles.Count -gt 0) {
     Write-Host "`n>>> [STAGE 1] Running Local Fast Screen on Low-Risk Files..." -ForegroundColor Yellow
     $random = New-Object System.Random
-    
+    $callAiScript = Join-Path $scriptDir "call_ai.ps1"
+    $scratchDir = Join-Path $projectRoot "scratch"
+    if (-not (Test-Path -LiteralPath $scratchDir)) {
+        New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+    }
+    $screenPromptFile = Join-Path $scratchDir "funnel_stage1_prompt.txt"
+    $screenPrompt = "Perform a fast security and logic defect screening on this file. Reply with 'VERDICT: PASS' if clean, or 'VERDICT: FAIL' with brief details if any defect exists."
+    [System.IO.File]::WriteAllText($screenPromptFile, $screenPrompt, (New-Object System.Text.UTF8Encoding($false)))
+
     foreach ($lf in $lowRiskFiles) {
         Write-Host "  -> Screening: $lf ..." -ForegroundColor Gray
-        # Spot-check evaluation (10% random sample)
         $isSpot = $false
         if ($IncludeSpotCheck -and ($random.Next(1, 101) -le 10)) {
             $isSpot = $true
         }
 
-        if ($isSpot) {
+        if ($DryRun) {
+            if ($isSpot) { $promotedToStage2.Add($lf) }
+            continue
+        }
+
+        if (-not (Test-Path -LiteralPath $callAiScript)) {
+            Write-Host "     [ERROR] call_ai.ps1 not found; escalating $lf to Stage 2." -ForegroundColor Red
+            $promotedToStage2.Add($lf)
+            continue
+        }
+
+        $targetFull = Join-Path $projectRoot $lf
+        $oldEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $screenOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $callAiScript -Provider Qwen -PromptFile $screenPromptFile -ContextFile $targetFull 2>&1
+        $screenExit = $LASTEXITCODE
+        $ErrorActionPreference = $oldEap
+
+        $screenText = ($screenOut -join "`n")
+        if ($screenExit -ne 0 -or $screenText -match '(?i)VERDICT:\s*FAIL') {
+            Write-Host "     [STAGE 1 ESCALATE] Defect or runner failure (exit=$screenExit). Promoted to Stage 2." -ForegroundColor Yellow
+            $promotedToStage2.Add($lf)
+        } elseif ($isSpot) {
             Write-Host "     [SAFETY NET] Selected for 10% random spot-check deep dive." -ForegroundColor Yellow
             $promotedToStage2.Add($lf)
         } else {
@@ -147,7 +176,10 @@ if ($DryRun) {
 
 # Output promoted files to scratch staging for pipeline consumption
 $scratchDir = Join-Path $projectRoot "scratch"
+if (-not (Test-Path -LiteralPath $scratchDir)) {
+    New-Item -ItemType Directory -Path $scratchDir -Force | Out-Null
+}
 $routingOut = Join-Path $scratchDir "funnel_promoted_files.txt"
-[System.IO.File]::WriteAllLines($routingOut, $promotedToStage2, [System.Text.Encoding]::UTF8)
+[System.IO.File]::WriteAllLines($routingOut, $promotedToStage2, (New-Object System.Text.UTF8Encoding($false)))
 Write-Host "[FUNNEL] Staged Stage 2 file list in: $routingOut" -ForegroundColor Gray
 exit 0

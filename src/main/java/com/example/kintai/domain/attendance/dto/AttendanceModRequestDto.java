@@ -1,5 +1,10 @@
 package com.example.kintai.domain.attendance.dto;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -9,14 +14,20 @@ public class AttendanceModRequestDto {
     private Long attendanceId; // NULLの場合は打刻漏れによる事後新規作成
     private Long storeId;
     private Long storeStaffId;
+    @NotNull(message = "勤務基準日は必須です。")
     private LocalDate workDate;
     private LocalDateTime beforeClockInAt;
     private LocalDateTime beforeClockOutAt;
     private Integer beforeBreakMinutes;
+    @NotNull(message = "修正希望出勤日時は必須です。")
     private LocalDateTime requestedClockInAt;
+    @NotNull(message = "修正希望退勤日時は必須です。")
     private LocalDateTime requestedClockOutAt;
+    @Min(value = 0, message = "休憩時間は0分以上で指定してください。")
     private Integer requestedBreakMinutes;
+    @Valid
     private List<BreakTimeDto> requestedBreaks;
+    @NotBlank(message = "修正申請理由は必須です。")
     private String reason;
 
     public AttendanceModRequestDto() {}

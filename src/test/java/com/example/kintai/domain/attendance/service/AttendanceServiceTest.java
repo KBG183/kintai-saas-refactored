@@ -381,4 +381,77 @@ class AttendanceServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.punch(dto));
         verify(attendance, never()).insertAttendance(any());
     }
+
+    @Test
+    @DisplayName("勤怠修正承認時に申請された出勤時刻が更新対象へ反映され、Mapper XMLにもclock_in_at更新が含まれること")
+    void reviewModificationApproveUpdatesClockInAtAndMapperContainsColumn() throws Exception {
+        LocalDate workDate = LocalDate.now();
+        LocalDateTime reqIn = workDate.atTime(8, 30);
+        LocalDateTime reqOut = workDate.atTime(17, 30);
+
+        AttendanceModResponseDto pending = mock(AttendanceModResponseDto.class);
+        when(pending.getStoreStaffId()).thenReturn(STAFF);
+        when(pending.getStoreId()).thenReturn(STORE);
+        when(pending.getApprovalStatus()).thenReturn("PENDING");
+        when(pending.getAttendanceId()).thenReturn(ATTENDANCE);
+        when(pending.getWorkDate()).thenReturn(workDate);
+        when(pending.getRequestedClockInAt()).thenReturn(reqIn);
+        when(pending.getRequestedClockOutAt()).thenReturn(reqOut);
+        when(pending.getRequestedBreakMinutes()).thenReturn(0);
+
+        AttendanceDto att = existing("COMPLETED");
+        att.setWorkDate(workDate);
+        att.setClockInAt(workDate.atTime(9, 0));
+
+        when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
+        when(attendance.findModBreaksByRequestId(REQUEST, "REQUESTED")).thenReturn(java.util.Collections.emptyList());
+        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+
+        AttendanceModReviewDto review = new AttendanceModReviewDto();
+        review.setAction("APPROVE");
+
+        service.reviewModification(REQUEST, REVIEWER, review);
+
+        assertEquals(reqIn, att.getClockInAt());
+        assertEquals(reqOut, att.getClockOutAt());
+        verify(attendance).updateAttendance(att);
+
+        String mapperXml = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/mapper/attendance/AttendanceMapper.xml"));
+        assertTrue(mapperXml.contains("clock_in_at = #{clockInAt}"));
+    }
+
+    @Test
+    @DisplayName("60秒未満の休憩終了および強制締め時は0分休憩をDB挿入せずCHECK制約違反を回避すること")
+    void skipsZeroMinuteBreakInsertOnShortBreakOrForceClose() {
+        // 1. 休憩開始直後（0分）の休憩終了
+        AttendanceDto onBreak = existing("ON_BREAK");
+        onBreak.setBreakStartAt(com.example.kintai.global.common.TimeUtils.nowJst().minusSeconds(15));
+        onBreak.setTotalBreakMinutes(10);
+        when(attendance.findActiveAttendance(STAFF)).thenReturn(onBreak);
+
+        AttendancePunchDto breakEndDto = new AttendancePunchDto();
+        breakEndDto.setStoreStaffId(STAFF);
+        breakEndDto.setStoreId(STORE);
+        breakEndDto.setPunchType("BREAK_END");
+
+        AttendanceDto afterBreak = service.punch(breakEndDto);
+        assertEquals("WORKING", afterBreak.getAttendanceStatus());
+        assertEquals(10, afterBreak.getTotalBreakMinutes());
+        verify(attendance, never()).insertBreak(any());
+
+        // 2. 休憩開始直後（0分）の管理者強制締め
+        AttendanceDto onBreakForClose = existing("ON_BREAK");
+        onBreakForClose.setBreakStartAt(com.example.kintai.global.common.TimeUtils.nowJst().minusSeconds(10));
+        onBreakForClose.setTotalBreakMinutes(0);
+        when(attendance.findById(ATTENDANCE)).thenReturn(onBreakForClose);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
+
+        AttendanceDto closed = service.forceCloseAttendance(ATTENDANCE, REVIEWER, "即時締め");
+        assertEquals("COMPLETED", closed.getAttendanceStatus());
+        verify(attendance, never()).insertBreak(any());
+    }
 }

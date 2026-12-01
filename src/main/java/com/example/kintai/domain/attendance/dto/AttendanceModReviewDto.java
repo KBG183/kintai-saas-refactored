@@ -1,6 +1,11 @@
 package com.example.kintai.domain.attendance.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+
 public class AttendanceModReviewDto {
+    @NotBlank(message = "審査アクションを指定してください。")
+    @Pattern(regexp = "(?i)APPROVE|REJECT", message = "審査アクションは APPROVE または REJECT を指定してください。")
     private String action; // "APPROVE" or "REJECT"
     private String rejectReason;
 

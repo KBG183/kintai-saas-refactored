@@ -3,13 +3,23 @@ package com.example.kintai.global.common;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 
 /**
  * 共通時間・分（Minute）変換ユーティリティ
  */
 public final class TimeUtils {
 
+    public static final ZoneId JST_ZONE = ZoneId.of("Asia/Tokyo");
+
     private TimeUtils() {}
+
+    /**
+     * 日本標準時（Asia/Tokyo）の現在日時を取得
+     */
+    public static LocalDateTime nowJst() {
+        return LocalDateTime.now(JST_ZONE);
+    }
 
     /**
      * 分（Minute）を標準時間フォーマット（"04:45"）に変換
