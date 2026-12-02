@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Acceptance & Regression Test Suite for qa-profile.json & qa_profile_loader.ps1
 .DESCRIPTION
@@ -165,7 +165,8 @@ try {
     $ErrorActionPreference = 'Continue'
     $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $commitMsgVerifier -MessageFile $commitMsgTmp 2>&1
     $koExit = $LASTEXITCODE
-    [System.IO.File]::WriteAllText($commitMsgTmp, "chore(qa): QAパイプライン検証強化`n# comment", (New-Object System.Text.UTF8Encoding($false)))
+    $jaMsg = "chore(qa): QA" + ([string][char]0x30D1 + [char]0x30A4 + [char]0x30D7 + [char]0x30E9 + [char]0x30A4 + [char]0x30F3 + [char]0x691C + [char]0x8A3C + [char]0x5F37 + [char]0x5316) + "`n# comment"
+    [System.IO.File]::WriteAllText($commitMsgTmp, $jaMsg, (New-Object System.Text.UTF8Encoding($false)))
     $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $commitMsgVerifier -MessageFile $commitMsgTmp 2>&1
     $jaExit = $LASTEXITCODE
     $ErrorActionPreference = $prevEap

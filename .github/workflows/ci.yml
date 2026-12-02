@@ -25,4 +25,6 @@ jobs:
       run: chmod +x gradlew
 
     - name: Run Deterministic Gate (Compile + Tests + Real MySQL + ArchUnit + SQL Safety + Zero-Korean)
-      run: ./gradlew check -PrequireMysql=true --info
+      run: |
+        command -v pwsh
+        ./gradlew check -PrequireMysql=true --info

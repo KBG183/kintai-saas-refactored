@@ -209,6 +209,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **Medium** | 2026-12-01<br>(運用最適化 DEFECT-INFRA-06) | `run_funnel_audit.ps1`, `run_kintai_pipeline.ps1`, `qa_profile_loader.ps1` | 低リスクファイル単独送信によるレイテンシ増大、キャッシュキーの契約/設定変更未反映、手動`ThinkLevel`指定依存 | Stage 1マニフェスト1対1検証付きバッチ選別、プロフィール/エンジンハッシュ入りキャッシュキー、`Resolve-AutoThinkLevel`導入 | 2026-12-01<br>(スモーク・決定論的ゲート) | **PASS** |
 | **High** | 2026-12-02<br>(QAパイプライン交差是正 QA-01~08) | `run_kintai_pipeline.ps1`, `run_local_multi_audit.ps1`, `run_funnel_audit.ps1`, `verify_sanitization.ps1`, `build.gradle`, `call_ai.ps1` | Qwen/Markdown代替経路の非PASS判定漏れ、実行間プロモートリスト共有、Stage 4前キャッシュ確定、`GIT_INDEX_FILE`削除、ID単位完了状態不整合 | 非PASS判定の完全捕捉、実行固有パス分離とArtifact所有権検証、Stage 4後キャッシュ確定、インデックス環境変数保持、ID単位整合性検証、`MaxTokens=32768`化 | 2026-12-02<br>(決定論的ゲート・Qwen 27B) | **PASS** |
 | **High** | 2026-12-02<br>(Day 4 Mode 2 交差是正) | `ShiftController.java`, `ShiftService.java`, `ShiftMapper.xml`, `calendar.html`, `MySQLConcurrencyTest.java` | FullCalendar DTO/CSRF不整合、`storeId`未送信403、時刻パース500、日跨ぎ重複漏れ、法定休憩検証欠落、`split(";")` SQL構文失敗 | セッション主導認可・`X-XSRF-TOKEN`送信・`CalendarEventDto`整合、時刻・休憩法定検証、日跨ぎ重複判定、`ScriptUtils`導入、`ShiftServiceTest`拡充 | 2026-12-02<br>(Mode 2 Qwen/Claude/Antigravity) | **PASS** |
+| **High** | 2026-12-02<br>(QA統合・CI互換性是正) | `run_kintai_pipeline.ps1`, `call_codex.ps1`, `pre-commit`, `build.gradle`, `.github/workflows/ci.yml` | ラッパー引数転送欠落、`QUALITY_ENGINE_ROOT`未統一、Linux `pwsh` CI実行不可、BOM文字化け、Codex既定モデル不一致 | 全ラッパー引数転送・レガシー引数Fail-Closed、`QUALITY_ENGINE_ROOT`統一、Linux `pwsh`ゲート有効化、BOM除去・`[char]`退避、`gpt-6.2-sol`統一 | 2026-12-02<br>(決定論的ゲート・GitHub Actions) | **PASS** |
 
 ---
 
@@ -248,6 +249,8 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **28** | 2026-12-02 13:46 | 再発防止4装置 実装差分スライス監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 35.51s | 14,520 | 1,310 | 47.3 tps | **PASS (P0/P1 0件)** | `(local-archive: 20261202_044620_e8453cc1)` |
 | **29** | 2026-12-02 14:10 | Day 4 シフトE2E バンドル事前/事後監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 98.83s | 9,806 | 4,360 | 48.0 tps | **PASS (6件解消)** | `(local-archive: 20261202_050912_2f7fa470)` |
 | **30** | 2026-12-02 15:22 | Day 4 Mode 2 統合検証パイプライン | Gradle / Qwen 27B / Claude Sonnet 5.5 / Antigravity | 50.46s / 32.27s | — | — | — | **PASS** | `audit/runs/20261202_152046_kintai_master_ad7c50c2` |
+| **31** | 2026-12-02 17:17 | QA統合・Linux CI互換性改修後 決定論的検証 | Gradle 9.8.1 / `verifyPowershellGates` (4/4) / Sanitization (138/138) | 47.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (commit 56b4453)` |
+| **32** | 2026-12-02 17:23 | GitHub Actions リモートCI最終検証 | `CI Quality Gate` / `Engine CI` (Ubuntu `pwsh`) | 2m11s / 2m13s | — | — | — | **PASS** | `Run 46840762535 / 46840688469` |
 
 ---
 

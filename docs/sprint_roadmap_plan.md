@@ -61,16 +61,16 @@
 - [x] **DEFECT-D2-09**: `ShiftApiController.java` - スタッフAPIにおけるパス変数 `staffId` と認証セッション情報の照合（IDOR多重防御）の徹底。
 
 ### [Day 3: 勤怠打刻・ステートマシン] `feature/attendance-punch` (本日対象 6大欠陥全数是正完了)
-- [x] **DEFECT-D3-01**: `AttendanceService.java:275-283` - スタッフ悲観的ロック取得後の修正申請ステータス再検証および給与確定再検証によるTOCTOU競合防御。
-- [x] **DEFECT-D3-02**: `AttendanceService.java:442-447` - `forceCloseAttendance` における店舗所有権検証（`findStoreIdByOwnerMemberId`）の欠落によるIDOR脆弱性防御。
-- [x] **DEFECT-D3-03**: `AttendanceService.java:461-474` - 退勤打刻漏れ放置勤怠に対する最大拘束時間（16時間）キャッピングおよび不正深夜・残業手当過大計上防止。
-- [x] **DEFECT-D3-04**: `AttendanceService.java:225-245` - 勤怠修正申請における他スタッフ・他店舗 `attendanceId` 指定によるIDORおよび確定給与改ざん遮断。
-- [x] **DEFECT-D3-05**: `AttendanceService.java:358-365` - 勤怠修正承認時における更新対象勤怠の給与確定状態および所属店舗の二重検証ガード。
-- [x] **DEFECT-D3-06**: `AttendanceService.java:130-134, 453-457` - 給与確定済み勤務日に対する退勤打刻および管理者強制締めの完全遮断ガード。
+- [x] **DEFECT-D3-01**: `AttendanceService.java:368-383` - スタッフ悲観的ロック取得後の修正申請ステータス再検証および給与確定再検証によるTOCTOU競合防御。
+- [x] **DEFECT-D3-02**: `AttendanceService.java:507-512` - `forceCloseAttendance` における店舗所有権検証（`findStoreIdByOwnerMemberId`）の欠落によるIDOR脆弱性防御。
+- [x] **DEFECT-D3-03**: `AttendanceService.java:525-538` - 退勤打刻漏れ放置勤怠に対する最大拘束時間（16時間）キャッピングおよび不正深夜・残業手当過大計上防止。
+- [x] **DEFECT-D3-04**: `AttendanceService.java:283-299` - 勤怠修正申請における他スタッフ・他店舗 `attendanceId` 指定によるIDORおよび確定給与改ざん遮断。
+- [x] **DEFECT-D3-05**: `AttendanceService.java:419-426` - 勤怠修正承認時における更新対象勤怠の給与確定状態および所属店舗の二重検証ガード。
+- [x] **DEFECT-D3-06**: `AttendanceService.java:151-155, 518-522` - 給与確定済み勤務日に対する退勤打刻および管理者強制締めの完全遮断ガード。
 
 ### [Day 5: シフト確定・排他制御] `feature/shift-confirm`
-- [ ] **DEFECT-D5-01**: `ShiftService.java:82, 88` - `confirmShift` における悲観的ロック獲得後のシフトステータス再検証欠落の解消（確定済みシフトの上書き防止）。
-- [ ] **DEFECT-D5-02**: `ShiftService.java` - シフト一括確定トランザクションにおける店舗境界検証（IDOR）の厳格化。
+- [ ] **DEFECT-D5-01**: `ShiftService.java:117-125` - `confirmShift` における悲観的ロック獲得後のシフトステータス再検証欠落の解消（確定済みシフトの上書き防止）。監査台帳へのPASS記録は未登録。
+- [ ] **DEFECT-D5-02**: `ShiftService.java:107-115` - 単件確定の店舗境界検証（IDOR）は実装済み。一括確定トランザクションは未実装。
 
 ### [Day 6: 労基法第37条計算エンジン] `feature/labor-calc-engine`
 - [ ] **DEFECT-D6-01**: `PayrollCalculator.java` - 労働基準法第32条第1項・第37条に基づく「週40時間超」法定時間外割増の集計ロジック実装。

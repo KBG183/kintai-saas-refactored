@@ -305,14 +305,34 @@ tasks.register('verifySanitization') {
 
 tasks.register('verifyPowershellGates') {
 	group = 'verification'
-	description = 'Runs PowerShell QA profile, sanitization, and Git hook regression gates on Windows.'
+	description = 'Runs PowerShell regression gates supported by the current platform.'
 	doLast {
-		if (!org.gradle.internal.os.OperatingSystem.current().isWindows()) {
-			println 'verifyPowershellGates: Non-Windows environment detected; skipping PowerShell gates.'
-			return
+		boolean windows = org.gradle.internal.os.OperatingSystem.current().isWindows()
+		String powerShell = 'powershell.exe'
+		if (!windows) {
+			def pwsh = (System.getenv('PATH') ?: '').tokenize(File.pathSeparator).collect { directory ->
+				new File(directory, 'pwsh')
+			}.find { candidate -> candidate.isFile() && candidate.canExecute() }
+			if (pwsh == null) {
+				println 'verifyPowershellGates: pwsh not found on PATH; skipping PowerShell gates.'
+				return
+			}
+			powerShell = pwsh.absolutePath
 		}
-		['tools/scripts/test_qa_profile_gate.ps1', 'tools/scripts/test_sanitization_gate.ps1', 'tools/scripts/test_git_hooks.ps1', 'tools/scripts/test_schema_contract_gate.ps1'].each { scriptPath ->
-			def proc = new ProcessBuilder('powershell.exe', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file(scriptPath).absolutePath)
+
+		def gates = [
+			'test_qa_profile_gate.ps1': 'requires cmd.exe and an NTFS junction',
+			'test_sanitization_gate.ps1': null,
+			'test_git_hooks.ps1': null,
+			'test_schema_contract_gate.ps1': 'requires Windows PowerShell and the shared quality engine'
+		]
+		gates.each { scriptName, windowsRequirement ->
+			String scriptPath = "tools/scripts/${scriptName}"
+			if (!windows && windowsRequirement != null) {
+				println "verifyPowershellGates SKIP: ${scriptPath} (${windowsRequirement})"
+				return
+			}
+			def proc = new ProcessBuilder(powerShell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file(scriptPath).absolutePath)
 				.directory(projectDir)
 				.redirectErrorStream(true)
 				.start()

@@ -39,7 +39,12 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$sharedScript = Join-Path $env:USERPROFILE ".gemini\quality-engine\call_claude.ps1"
+$engineRoot = if (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_ROOT)) {
+    $env:QUALITY_ENGINE_ROOT
+} else {
+    Join-Path $env:USERPROFILE '.gemini\quality-engine'
+}
+$sharedScript = Join-Path $engineRoot 'call_claude.ps1'
 if (-not (Test-Path -LiteralPath $sharedScript)) {
     throw "SHARED_ENGINE_NOT_FOUND: $sharedScript"
 }

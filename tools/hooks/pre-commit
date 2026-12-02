@@ -8,9 +8,30 @@ if [ "$AUTHOR_EMAIL" = "test@test.local" ] || [ -z "$AUTHOR_EMAIL" ]; then
     exit 1
 fi
 
-# 2. Staged Sanitization & Zero-Korean Hard-Gate (Blob-Safe via verify_sanitization.ps1)
-powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "tools/scripts/verify_sanitization.ps1" -Mode Staged
-if [ $? -ne 0 ]; then
+# 2. Staged Sanitization & Zero-Korean Hard-Gate (Shared Quality Engine)
+if ! powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '
+    $ErrorActionPreference = "Stop"
+    $engineRoot = if (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_ROOT)) {
+        $env:QUALITY_ENGINE_ROOT
+    } else {
+        Join-Path $env:USERPROFILE ".gemini\quality-engine"
+    }
+    $sanitizationScript = Join-Path $engineRoot "verify_sanitization.ps1"
+    $repoRoot = (Get-Location).Path
+    $manifestPath = Join-Path $repoRoot "project_manifest.json"
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $sanitizationParams = @{
+        TargetDir  = $repoRoot
+        StagedOnly = $true
+        ZeroKorean = $true
+    }
+    if ($manifest.sanitization.PSObject.Properties["forbidden_patterns"]) {
+        $sanitizationParams.ExtraForbiddenPatterns = $manifest.sanitization.forbidden_patterns
+        $sanitizationParams.ForbiddenPatternSourcePath = $manifestPath
+    }
+    & $sanitizationScript @sanitizationParams
+    exit $LASTEXITCODE
+'; then
     echo "[BLOCK] Staged sanitization or Zero-Korean gate failed. Aborting commit."
     exit 1
 fi

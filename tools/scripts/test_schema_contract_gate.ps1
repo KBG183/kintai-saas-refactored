@@ -6,7 +6,11 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$engineDir = Join-Path $env:USERPROFILE ".gemini\quality-engine"
+$engineDir = if (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_ROOT)) {
+    $env:QUALITY_ENGINE_ROOT
+} else {
+    Join-Path $env:USERPROFILE '.gemini\quality-engine'
+}
 $validatorPath = Join-Path $engineDir "schema_validator.ps1"
 $callAiPath = Join-Path $PSScriptRoot "call_ai.ps1"
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)

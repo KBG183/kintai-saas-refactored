@@ -63,6 +63,16 @@ param(
     [switch]$SkipBuild = $false
 )
 
+if ($PSBoundParameters.ContainsKey('ProfilePath')) {
+    throw 'UNSUPPORTED_PARAMETER: -ProfilePath'
+}
+if ($PSBoundParameters.ContainsKey('Domain') -and $Domain -ne 'ALL') {
+    throw 'UNSUPPORTED_PARAMETER: -Domain supports only ALL'
+}
+if ($PSBoundParameters.ContainsKey('DisableSkeptic')) {
+    throw 'UNSUPPORTED_PARAMETER: -DisableSkeptic'
+}
+
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -100,6 +110,11 @@ if ($SkipAI -and -not $PrintBundleHashOnly) {
 $coreParams = @{
     ManifestPath  = $manifestPath
     OperationMode = "Mode$Mode"
+}
+foreach ($parameterName in @('SkipClaude', 'SkipCodex', 'SkipQwen', 'TargetAI', 'MaxCloudCallsPerRun', 'TimeoutSeconds', 'ThinkLevel')) {
+    if ($PSBoundParameters.ContainsKey($parameterName)) {
+        $coreParams[$parameterName] = $PSBoundParameters[$parameterName]
+    }
 }
 if ($PrintBundleHashOnly) {
     $coreParams['PrintBundleHashOnly'] = $true

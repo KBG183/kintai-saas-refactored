@@ -27,6 +27,10 @@ param(
     [string]$Mode = "Audit",
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet("", "low", "medium", "high")]
+    [string]$ReasoningEffort = "",
+
+    [Parameter(Mandatory = $false)]
     [switch]$VerboseOutput = $false
 )
 
@@ -34,7 +38,12 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$sharedScript = Join-Path $env:USERPROFILE ".gemini\quality-engine\call_codex.ps1"
+$engineRoot = if (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_ROOT)) {
+    $env:QUALITY_ENGINE_ROOT
+} else {
+    Join-Path $env:USERPROFILE '.gemini\quality-engine'
+}
+$sharedScript = Join-Path $engineRoot 'call_codex.ps1'
 if (-not (Test-Path -LiteralPath $sharedScript)) {
     throw "SHARED_ENGINE_NOT_FOUND: $sharedScript"
 }
@@ -44,9 +53,10 @@ if (-not $ProjectRoot) {
 }
 
 $forward = @{
-    TimeoutSeconds = $TimeoutSeconds
-    ProjectRoot    = $ProjectRoot
-    Mode           = $Mode
+    TimeoutSeconds  = $TimeoutSeconds
+    ProjectRoot     = $ProjectRoot
+    Mode            = $Mode
+    ReasoningEffort = $ReasoningEffort
 }
 if ($Prompt) { $forward['Prompt'] = $Prompt }
 if ($PromptFile) { $forward['PromptFile'] = $PromptFile }

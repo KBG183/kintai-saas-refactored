@@ -181,6 +181,8 @@ erDiagram
   - 全マッパー XML を走査し、不安全な文字列置換 `${}` の混入を自動検知・ビルド遮断。
 - **Zero-Korean 静的検証**:
   - 公開成果物・ソースコードへの不要な非日本語コメント・ログ混入を機械的に遮断。
+- **PowerShell 品質ゲートおよびサニタイズ検証 (`verifyPowershellGates` / `verifySanitization`)**:
+  - Windows (`powershell`) および Linux CI (`pwsh`) の双方で QA スクリプト契約・ローカル識別子（絶対パス・私設IP等）の混入を自動検査。
 
 ### 2. 5層ハイブリッドAI交差検証システム (5-Tier Hybrid AI Pipeline)
 自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 27B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`run_kintai_pipeline.ps1`）を運用しています。
