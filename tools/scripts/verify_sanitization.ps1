@@ -39,7 +39,7 @@ $rules = [ordered]@{
     CgnatAddress   = '(?<!\d)100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?!\d)'
     MagicDns       = '(?i)\b[a-z0-9-]+\.ts\.net\b'
     LocalUsername  = '(?i)\bklad\x33\b'
-    KoreanText     = '[\uAC00-\uD7A3]'
+    KoreanText     = '[\u1100-\u11FF\u3130-\u318F\uA960-\uA97F\uAC00-\uD7A3\uD7B0-\uD7FF\uFFA0-\uFFDC]'
 }
 $script:violations = 0
 $script:fileNumber = 0
@@ -76,12 +76,6 @@ function Invoke-RepoGit([string[]]$arguments) {
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
 
-    foreach ($name in @(
-        'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE',
-        'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES'
-    )) {
-        [void]$info.EnvironmentVariables.Remove($name)
-    }
     $info.EnvironmentVariables['GIT_OPTIONAL_LOCKS'] = '0'
 
     $process = [Diagnostics.Process]::new()

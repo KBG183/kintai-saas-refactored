@@ -1,0 +1,16 @@
+#!/bin/sh
+# KINTAI Quality Pipeline - Commit-Msg Zero-Korean & Sanitization Hard-Gate
+
+MSG_FILE="$1"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+    echo "[BLOCK] Commit message file path is missing."
+    exit 1
+fi
+
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "tools/scripts/verify_commit_msg.ps1" -MessageFile "$MSG_FILE"
+if [ $? -ne 0 ]; then
+    echo "[BLOCK] Commit message failed Zero-Korean or sanitization gate."
+    exit 1
+fi
+
+exit 0

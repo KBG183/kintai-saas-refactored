@@ -100,62 +100,85 @@ class MySQLConcurrencyTest {
                 .withPassword("test");
 
         @Test
-        @DisplayName("実MySQL 8.0上でchk_break_duration CHECK制約が0分休憩を遮断し1分以上は許可すること")
-        void realMySql_enforcesBreakDurationCheckConstraint() throws SQLException {
-            try (Connection conn = DriverManager.getConnection(
-                    MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
-                 Statement stmt = conn.createStatement()) {
-                stmt.execute("CREATE TABLE IF NOT EXISTS attendance_break_check_test ("
-                        + "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
-                        + "duration_minutes INT NOT NULL, "
-                        + "CONSTRAINT chk_break_duration CHECK (duration_minutes > 0)"
-                        + ")");
+        @DisplayName("実MySQL 8.0上でschema.sql適用後にchk_break_duration制約およびFOR UPDATE行ロック競合が機能すること")
+        void realMySql_enforcesSchemaConstraintsAndForUpdateRowLock() throws Exception {
+            java.nio.file.Path schemaPath = java.nio.file.Paths.get("src/main/resources/db/schema.sql");
+            String rawSql = java.nio.file.Files.readString(schemaPath, java.nio.charset.StandardCharsets.UTF_8);
+            String cleanedSql = java.util.Arrays.stream(rawSql.split("\\R"))
+                    .filter(line -> {
+                        String t = line.trim().toUpperCase(java.util.Locale.ROOT);
+                        return !t.startsWith("CREATE DATABASE") && !t.startsWith("USE ") && !t.startsWith("--");
+                    })
+                    .collect(java.util.stream.Collectors.joining("\n"));
 
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "INSERT INTO attendance_break_check_test (duration_minutes) VALUES (?)")) {
+            try (Connection initConn = DriverManager.getConnection(
+                    MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                 Statement stmt = initConn.createStatement()) {
+                for (String statement : cleanedSql.split(";")) {
+                    String s = statement.trim();
+                    if (!s.isEmpty()) {
+                        stmt.execute(s);
+                    }
+                }
+                stmt.execute("INSERT IGNORE INTO member (member_id, email, password, name, phone, role) "
+                        + "VALUES (1, 'owner@test.invalid', 'hash', 'Owner', '09000000000', 'ROLE_OWNER')");
+                stmt.execute("INSERT IGNORE INTO member (member_id, email, password, name, phone, role) "
+                        + "VALUES (2, 'staff@test.invalid', 'hash', 'Staff', '09000000001', 'ROLE_STAFF')");
+                stmt.execute("INSERT IGNORE INTO store (store_id, owner_id, store_name, invite_code, qr_token) "
+                        + "VALUES (1, 1, 'TestStore', 'INV001', 'QR001')");
+                stmt.execute("INSERT IGNORE INTO store_staff (store_staff_id, store_id, member_id, hourly_wage, joined_date) "
+                        + "VALUES (1, 1, 2, 1200, '2026-11-01')");
+                stmt.execute("INSERT IGNORE INTO attendance (attendance_id, store_id, store_staff_id, work_date, clock_in_at) "
+                        + "VALUES (1, 1, 1, '2026-12-01', '2026-12-01 09:00:00')");
+
+                // 1. Real schema.sql chk_break_duration constraint rejects 0 and accepts 1
+                try (PreparedStatement ps = initConn.prepareStatement(
+                        "INSERT INTO attendance_break (attendance_id, break_start_at, break_end_at, duration_minutes) "
+                                + "VALUES (1, '2026-12-01 12:00:00', '2026-12-01 12:01:00', ?)")) {
                     ps.setInt(1, 0);
-                    assertThatThrownBy(ps::executeUpdate)
-                            .isInstanceOf(SQLException.class);
+                    assertThatThrownBy(ps::executeUpdate).isInstanceOf(SQLException.class);
 
                     ps.setInt(1, 1);
                     assertThat(ps.executeUpdate()).isEqualTo(1);
                 }
             }
-        }
 
-        @Test
-        @DisplayName("実MySQL 8.0上でclock_in_at更新後に新規セッションから更新値Bが再取得できること")
-        void realMySql_persistsClockInAtUpdateAcrossSessions() throws SQLException {
-            LocalDateTime initialIn = LocalDateTime.of(2026, 12, 1, 9, 0);
-            LocalDateTime updatedIn = LocalDateTime.of(2026, 12, 1, 8, 30);
+            // 2. Real two-connection InnoDB SELECT ... FOR UPDATE row lock contention
+            try (Connection conn1 = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
+                 Connection conn2 = DriverManager.getConnection(MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())) {
+                conn1.setAutoCommit(false);
+                conn2.setAutoCommit(false);
 
-            try (Connection conn1 = DriverManager.getConnection(
-                    MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
-                 Statement stmt = conn1.createStatement()) {
-                stmt.execute("CREATE TABLE IF NOT EXISTS attendance_update_test ("
-                        + "attendance_id BIGINT PRIMARY KEY, "
-                        + "clock_in_at DATETIME NOT NULL"
-                        + ")");
-                try (PreparedStatement ins = conn1.prepareStatement(
-                        "INSERT INTO attendance_update_test (attendance_id, clock_in_at) VALUES (1, ?) "
-                                + "ON DUPLICATE KEY UPDATE clock_in_at = VALUES(clock_in_at)")) {
-                    ins.setTimestamp(1, Timestamp.valueOf(initialIn));
-                    ins.executeUpdate();
+                try (PreparedStatement lock1 = conn1.prepareStatement(
+                        "SELECT store_staff_id FROM store_staff WHERE store_staff_id = 1 FOR UPDATE");
+                     ResultSet rs1 = lock1.executeQuery()) {
+                    assertThat(rs1.next()).isTrue();
                 }
-                try (PreparedStatement upd = conn1.prepareStatement(
-                        "UPDATE attendance_update_test SET clock_in_at = ? WHERE attendance_id = 1")) {
-                    upd.setTimestamp(1, Timestamp.valueOf(updatedIn));
-                    assertThat(upd.executeUpdate()).isEqualTo(1);
-                }
-            }
 
-            try (Connection conn2 = DriverManager.getConnection(
-                    MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
-                 PreparedStatement sel = conn2.prepareStatement(
-                         "SELECT clock_in_at FROM attendance_update_test WHERE attendance_id = 1");
-                 ResultSet rs = sel.executeQuery()) {
-                assertThat(rs.next()).isTrue();
-                assertThat(rs.getTimestamp(1).toLocalDateTime()).isEqualTo(updatedIn);
+                CountDownLatch conn2Started = new CountDownLatch(1);
+                CountDownLatch conn2Acquired = new CountDownLatch(1);
+                ExecutorService lockExecutor = Executors.newSingleThreadExecutor();
+                lockExecutor.submit(() -> {
+                    conn2Started.countDown();
+                    try (PreparedStatement lock2 = conn2.prepareStatement(
+                            "SELECT store_staff_id FROM store_staff WHERE store_staff_id = 1 FOR UPDATE");
+                         ResultSet rs2 = lock2.executeQuery()) {
+                        if (rs2.next()) {
+                            conn2Acquired.countDown();
+                        }
+                        conn2.commit();
+                    } catch (SQLException ignored) {
+                    }
+                });
+
+                conn2Started.await();
+                // While conn1 holds FOR UPDATE, conn2 must remain blocked
+                assertThat(conn2Acquired.await(300, TimeUnit.MILLISECONDS)).isFalse();
+
+                conn1.commit();
+                // After conn1 commits, conn2 acquires the lock immediately
+                assertThat(conn2Acquired.await(5, TimeUnit.SECONDS)).isTrue();
+                lockExecutor.shutdown();
             }
         }
     }

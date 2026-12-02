@@ -121,7 +121,7 @@ class KintaiArchitectureTest {
     @Test
     void repositoryFilesMustNotContainKoreanCharacters() throws IOException {
         List<String> violations = new ArrayList<>();
-        Pattern koreanPattern = Pattern.compile("[\\uAC00-\\uD7A3]");
+        Pattern koreanPattern = Pattern.compile("[\\uAC00-\\uD7A3\\u1100-\\u11FF\\u3130-\\u318F]");
         List<Path> targets = List.of(
                 Paths.get("src"),
                 Paths.get("README.md"),

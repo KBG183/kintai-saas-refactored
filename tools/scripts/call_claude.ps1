@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Anthropic Claude API Invocation Forwarder (Redirected to Unified call_ai.ps1)
+    Thin Wrapper -> Shared Quality Engine (call_claude.ps1)
 #>
 [CmdletBinding()]
 param(
@@ -20,10 +20,16 @@ param(
     [string]$Model = "claude-sonnet-5-5",
 
     [Parameter(Mandatory = $false)]
-    [int]$MaxTokens = 16384,
+    [int]$MaxTokens = 32768,
 
     [Parameter(Mandatory = $false)]
     [int]$TimeoutSeconds = 180,
+
+    [Parameter(Mandatory = $false)]
+    [string]$ProjectRoot = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$ExplicitApproval,
 
     [Parameter(Mandatory = $false)]
     [switch]$Quiet
@@ -33,20 +39,27 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$unifiedRunner = Join-Path $scriptDir "call_ai.ps1"
+$sharedScript = Join-Path $env:USERPROFILE ".gemini\quality-engine\call_claude.ps1"
+if (-not (Test-Path -LiteralPath $sharedScript)) {
+    throw "SHARED_ENGINE_NOT_FOUND: $sharedScript"
+}
 
-$runnerParams = @{
-    Provider       = "Claude"
+if (-not $ProjectRoot) {
+    $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+}
+
+$forward = @{
     Model          = $Model
     MaxTokens      = $MaxTokens
     TimeoutSeconds = $TimeoutSeconds
+    ProjectRoot    = $ProjectRoot
 }
-if ($Prompt) { $runnerParams["Prompt"] = $Prompt }
-if ($PromptFile) { $runnerParams["PromptFile"] = $PromptFile }
-if ($ContextFile) { $runnerParams["ContextFile"] = $ContextFile }
-if ($System) { $runnerParams["SystemPrompt"] = $System }
-if ($Quiet) { $runnerParams["Quiet"] = $true }
+if ($PSBoundParameters.ContainsKey('Prompt')) { $forward['Prompt'] = $Prompt }
+if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
+if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
+if ($System) { $forward['System'] = $System }
+if ($ExplicitApproval) { $forward['ExplicitApproval'] = $true }
+if ($Quiet) { $forward['Quiet'] = $true }
 
-& powershell -ExecutionPolicy Bypass -File $unifiedRunner @runnerParams
+& $sharedScript @forward
 exit $LASTEXITCODE

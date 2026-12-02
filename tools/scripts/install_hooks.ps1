@@ -17,20 +17,22 @@ if (-not (Test-Path (Join-Path $projectRoot ".git"))) {
     $projectRoot = (Get-Location).Path
 }
 
-$sourceHook = Join-Path $projectRoot "tools\hooks\pre-commit"
+$hooksToInstall = @("pre-commit", "commit-msg")
 $targetGitHooksDir = Join-Path $projectRoot ".git\hooks"
-$targetHook = Join-Path $targetGitHooksDir "pre-commit"
-
-if (-not (Test-Path $sourceHook)) {
-    Write-Error "Source hook file not found: $sourceHook"
-    exit 1
-}
 
 if (-not (Test-Path $targetGitHooksDir)) {
     Write-Error ".git/hooks directory not found. Is this a valid git repository?"
     exit 1
 }
 
-Copy-Item -Path $sourceHook -Destination $targetHook -Force
-Write-Host "[SUCCESS] Pre-commit hook successfully installed to: $targetHook" -ForegroundColor Green
+foreach ($hookName in $hooksToInstall) {
+    $sourceHook = Join-Path $projectRoot "tools\hooks\$hookName"
+    $targetHook = Join-Path $targetGitHooksDir $hookName
+    if (-not (Test-Path $sourceHook)) {
+        Write-Error "Source hook file not found: $sourceHook"
+        exit 1
+    }
+    Copy-Item -Path $sourceHook -Destination $targetHook -Force
+    Write-Host "[SUCCESS] $hookName hook successfully installed to: $targetHook" -ForegroundColor Green
+}
 exit 0

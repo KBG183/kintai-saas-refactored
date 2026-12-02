@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Acceptance & Regression Test Suite for qa-profile.json & qa_profile_loader.ps1
 .DESCRIPTION
@@ -142,5 +142,41 @@ $t5e = Resolve-AutoThinkLevel -QaProfile $prof -ProjectRoot $projectRoot -Reques
 Assert-True (($t5e.Level -ceq "low") -and ($t5e.Reason -like "keyword:*")) "Test 5e failed: got Level=$($t5e.Level), Reason=$($t5e.Reason)"
 Write-Host "  [PASS] Test 5: Auto ThinkLevel policy (L1/INFRA_QA/diff_lines/keyword)" -ForegroundColor Green
 
-Write-Host "`n[VERDICT: PASS] All 5 Phase 1 QA profile acceptance tests passed." -ForegroundColor Green
+# Test 6: Invalid regex, invalid funnel bounds, INFRA_QA prompt, and commit-msg hook script
+$badRegexProfile = Join-Path $scratchDir "test_profile_invalid_regex.json"
+$badFunnelProfile = Join-Path $scratchDir "test_profile_invalid_funnel.json"
+$commitMsgTmp = Join-Path $scratchDir "test_commit_msg.txt"
+try {
+    $badRxObj = $prof | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $badRxObj.domains.PAYROLL.path_regex = "[unclosed"
+    [System.IO.File]::WriteAllText($badRegexProfile, ($badRxObj | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+    Assert-Throws { Get-QaProfile -ProjectRoot $projectRoot -ProfilePath "scratch/test_profile_invalid_regex.json" } "PROFILE_INVALID_REGEX" "Reject invalid domain path_regex"
+
+    $badFnObj = $prof | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+    $badFnObj.funnel.spot_check_percent = 150
+    [System.IO.File]::WriteAllText($badFunnelProfile, ($badFnObj | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
+    Assert-Throws { Get-QaProfile -ProjectRoot $projectRoot -ProfilePath "scratch/test_profile_invalid_funnel.json" } "PROFILE_INVALID_FUNNEL" "Reject invalid spot_check_percent"
+
+    Assert-True (@($prof.domains.INFRA_QA.prompts) -contains "tools/prompts/audit_infra_qa.md") "INFRA_QA must configure audit_infra_qa.md"
+
+    $commitMsgVerifier = Join-Path $scriptDir "verify_commit_msg.ps1"
+    [System.IO.File]::WriteAllText($commitMsgTmp, ("feat(qa): " + [string][char]0xD55C + [string][char]0xAE00 + "`n# comment"), (New-Object System.Text.UTF8Encoding($false)))
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $commitMsgVerifier -MessageFile $commitMsgTmp 2>&1
+    $koExit = $LASTEXITCODE
+    [System.IO.File]::WriteAllText($commitMsgTmp, "chore(qa): QAパイプライン検証強化`n# comment", (New-Object System.Text.UTF8Encoding($false)))
+    $null = & powershell -NoProfile -ExecutionPolicy Bypass -File $commitMsgVerifier -MessageFile $commitMsgTmp 2>&1
+    $jaExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    Assert-True ($koExit -ne 0) "verify_commit_msg.ps1 must reject Korean commit messages"
+    Assert-True ($jaExit -eq 0) "verify_commit_msg.ps1 must accept Japanese commit messages"
+    Write-Host "  [PASS] Test 6: Regex/funnel validation, INFRA_QA prompt & commit-msg gate" -ForegroundColor Green
+} finally {
+    foreach ($tmp in @($badRegexProfile, $badFunnelProfile, $commitMsgTmp)) {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+    }
+}
+
+Write-Host "`n[VERDICT: PASS] All 6 Phase 1/2 QA profile acceptance tests passed." -ForegroundColor Green
 exit 0

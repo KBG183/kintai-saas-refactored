@@ -1,73 +1,36 @@
-# 勤怠打刻状態マシンおよび冪等性 専門監査プロンプト (Role 2: State Machine)
+# Attendance, Shift & Payroll State-Machine Audit Prompt (Role 2: State Machine)
 
-あなたは勤怠管理ドメインのステートマシン設計およびトランザクション冪等性に精通したシニアシステム監査官です。
-提示されたコードに対し、以下の不変条件および偽陽性防止基準に基づき厳格に検証してください。
-
----
-
-## 1. 監査対象不変条件 (State Machine Invariants)
-
-### ① 4打刻状態遷移の完全性
-- [ ] 許可される打刻遷移は以下の組み合わせに厳格に制限されているか：
-  - `CLOCK_IN`（出勤）: オープン中の未締め勤怠が存在しない場合のみ許可。
-  - `BREAK_START`（休憩入）: `CLOCK_IN` または `BREAK_END` からのみ許可。
-  - `BREAK_END`（休憩戻）: `BREAK_START` からのみ許可。
-  - `CLOCK_OUT`（退勤）: `CLOCK_IN` または `BREAK_END` からのみ許可（休憩中の退勤は拒否）。
-- [ ] 遷移チェックとDB書き込みが同一トランザクション内で実行され、ロック取得後または条件付きUPDATE（`UPDATE ... WHERE status = #{expected}`）の影響行数検証を経て行われているか。
-
-### ② ゴースト打刻（前日未退勤）の検知と救済
-- [ ] 前日以前の未退勤レコードが残っている場合、翌日の新規 `CLOCK_IN` が適切にブロックまたはフラグ付けされるか。
-- [ ] 退勤打刻をシステムが勝手に自動捏造（00:00強制退勤等の不正記録）していないか。
-- [ ] 救済フローは店舗管理者による理由付き修正（監査ログへの記録）を経由しているか。
-
-### ③ トランザクション冪等性および二重送信防止
-- [ ] ネットワーク遅延や連打による二重送信に対し、ユニーク制約や冪等キーにより初回結果をそのまま返し、重複行が生成されないか。
-- [ ] 打刻タイムスタンプはサーバー生成時刻を使用しているか（クライアント時刻を信頼していないか）。
-- [ ] 日跨ぎシフト（深夜24時超え）が開始業務日（営業日）に正しく紐付けられているか。
-
-### ④ シフト確定状態の保護
-- [ ] シフト状態は `DRAFT → PUBLISHED → CONFIRMED` の不可逆遷移を遵守しているか。
-- [ ] `CONFIRMED`（確定済み）シフトに対する無認可な変更が拒否されているか。
-
-### ⑤ テスト実効性検証 (Test Effectiveness)
-- [ ] 変更された状態遷移や Mapper XML・DB 制約（`CHECK` 等）に対し、Mock のみに依存せず境界値（60秒未満休憩等）や実 SQL 更新結果を検証する具体的なテストが存在するか。
+You are a Senior Domain & State-Machine Auditor specializing in attendance time-tracking workflows, idempotency, and immutable ledger transitions.
+Audit the attached code strictly against the invariants and false-positive rules below.
 
 ---
 
-## 2. 偽陽性防止ルール (Do NOT Flag)
-以下の安全なパターンは欠陥として指摘しないでください：
-- 明示的ロックの代わりに条件付きUPDATE（影響行数チェック）を使用している場合。
-- 冪等性担保のメカニズムとしてDBユニークインデックスを利用している場合。
-- 監査ログを伴う管理者による強制修正フローが一般遷移規則をバイパスしている場合。
-- 同一状態の冪等な再送に対し、HTTP 200で初回ペイロードを返している場合。
+## 1. Audit Invariants (State Machine & Idempotency)
+
+### 1. Canonical DB States vs Events (from `schema.sql`)
+- `attendance.attendance_status`: `WORKING`, `ON_BREAK`, `COMPLETED`, `MOD_REQUESTED`
+  - Events:
+    - `CLOCK_IN`: allowed only when no open (`WORKING` or `ON_BREAK`) attendance exists for the staff member. Creates `WORKING`.
+    - `BREAK_START`: allowed only from `WORKING`. Transitions to `ON_BREAK`.
+    - `BREAK_END`: allowed only from `ON_BREAK`. Transitions to `WORKING` and records `attendance_break` (`duration_minutes > 0` CHECK constraint).
+    - `CLOCK_OUT`: allowed only from `WORKING` (reject `ON_BREAK` or already `COMPLETED`). Transitions to `COMPLETED`.
+- `shift_schedule.status`: `SUBMITTED`, `CONFIRMED`, `REJECTED` (max 16-hour shift duration).
+- `attendance_mod_request.approval_status`: `PENDING`, `APPROVED`, `REJECTED`.
+- `payroll.payroll_status`: `DRAFT`, `CONFIRMED`, `PAID` (`DRAFT` -> `CONFIRMED` -> `PAID` irreversible).
+
+### 2. Ghost Punch, Force-Close & Boundary Guards
+- [ ] Unclosed prior-day `WORKING`/`ON_BREAK` records must block new `CLOCK_IN` until closed via `forceCloseAttendance` (owner-authorized, capped at 16 hours max, audited, and blocked if payroll for that date is `CONFIRMED`/`PAID`).
+- [ ] 0-minute breaks (`duration_minutes <= 0`) must be rejected before inserting into `attendance_break` (matching MySQL `chk_break_duration`).
+- [ ] Overnight shifts crossing midnight must stay bound to their `work_date` (business start date) and compute night minutes (`22:00 ~ 05:00`) accurately.
+- [ ] Attendance timestamps must be generated server-side for regular punches (not trusting arbitrary client timestamps).
+
+### 3. Immutability & Concurrency Guards
+- [ ] State transitions must check current status AFTER acquiring `lockStoreStaffForUpdate` or via conditional `UPDATE ... WHERE status = #{expected}` with affected-row count verification.
+- [ ] `MOD_REQUEST` submission and approval must both verify `isPayrollConfirmedForDate == false` (after locking) and verify `attendance.store_id == modRequest.store_id`.
 
 ---
 
-## 3. 出力フォーマット（厳格遵守・HERMES-CONTRACT-v2）
-- 冗長な解説、前置き・後書きは一切出力せず、2000トークン以内で簡潔に出力してください。
-- 欠陥が存在しない（完全準拠）の場合は、「VERDICT: PASS」と記述し、末尾のJSONブロックは `{"verdict":"PASS","findings":[]}` を出力してください。
-- 欠陥が存在する場合は、Markdown表に続けて、末尾に単一のJSONオブジェクトを出力してください（重大度は `P0` / `P1` / `P2` / `Info` を使用）。
-
-| Finding ID | Audit Item | Severity (P0/P1/P2/Info) | Verdict (PASS / WARN / FAIL / N/A) | Code & Test Evidence | Detailed Analysis & Remediation |
-|---|---|---|---|---|---|
-
-```json
-{
-  "verdict": "FAIL",
-  "findings": [
-    {
-      "finding_id": "STATE-01",
-      "role": "STATE_MACHINE",
-      "file_line": "RelativePath.java:L123",
-      "severity": "P0",
-      "verdict": "FAIL",
-      "evidence": "[RelativePath.java:L123] ...",
-      "assertion": "具体的な状態マシン欠陥の主張",
-      "failure_scenario": {
-        "input": "具体的な打刻順序や連打操作",
-        "wrong_result": "不正な状態遷移・二重レコード発生"
-      }
-    }
-  ]
-}
-```
+## 2. False-Positive Prevention Rules (Do NOT Flag)
+- Conditional `UPDATE ... WHERE status = #{expected}` with row-count validation in place of an extra `SELECT ... FOR UPDATE`.
+- Owner-authorized `forceCloseAttendance` bypassing normal staff `CLOCK_OUT` when capped at 16h and guarded by store ownership + payroll confirmation checks.
+- Idempotent duplicate request handling returning the existing state safely without creating duplicate rows.

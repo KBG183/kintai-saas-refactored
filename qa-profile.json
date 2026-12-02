@@ -1,6 +1,7 @@
 {
-  "profile_version": "1.1",
+  "profile_version": "1.2",
   "project_name": "kintai-refactored",
+  "output_contract_prompt": "tools/prompts/output_contract_hermes_v2.md",
   "deterministic_gate": {
     "preset": "gradle_check",
     "timeout_seconds": 300
@@ -20,7 +21,8 @@
     "exclude_paths": [
       "build/",
       "scratch/",
-      "audit/"
+      "audit/",
+      "tools/fixtures/"
     ]
   },
   "funnel": {
@@ -77,8 +79,11 @@
       "think_level_l2": "low"
     },
     "INFRA_QA": {
-      "path_regex": "(?i)^tools/(scripts/(qa_profile_loader|verify_sanitization|run_kintai_pipeline|run_funnel_audit|call_ai)\\.ps1|hooks/pre-commit)$|^qa-profile\\.json$|^build\\.gradle$",
-      "prompts": [],
+      "path_regex": "(?i)^tools/(scripts/.*\\.ps1|hooks/(pre-commit|commit-msg)|prompts/.*\\.md)$|^qa-profile\\.json$|^build\\.gradle$",
+      "prompts": [
+        "tools/prompts/audit_infra_qa.md"
+      ],
+      "fallback_file": "tools/scripts/qa_profile_loader.ps1",
       "think_level_l1": "off",
       "think_level_l2": "low"
     },
@@ -107,6 +112,16 @@
     "codex_default_model": "gpt-6.2-sol",
     "codex_high_risk_model": "gpt-6.2-astra",
     "num_ctx": 32768
+  },
+  "local_tuning": {
+    "auto_ctx": true,
+    "stage1_num_predict": 1024,
+    "l1_num_predict": 2048,
+    "l2_num_predict": 8192,
+    "skeptic_num_predict": 512,
+    "enable_l1_diff_first": true,
+    "enable_skeptic_pass": true,
+    "use_ollama_json_format_on_off": true
   },
   "sanitization": {
     "enforce_zero_korean": true,

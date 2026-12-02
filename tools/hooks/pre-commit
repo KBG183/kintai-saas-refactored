@@ -1,13 +1,5 @@
 #!/bin/sh
-# KINTAI Quality Pipeline - Enterprise Pre-Commit Hard-Gate (Staged Blob & Fail-Closed Edition)
-
-# 0. PCRE Engine Self-Test Canary (Fail-Closed Gate)
-printf '\xec\x95\x88' | grep -P '(*UTF)[\x{ac00}-\x{d7a3}]' > /dev/null 2>&1
-CANARY_EXIT=$?
-if [ $CANARY_EXIT -eq 2 ]; then
-    echo "[BLOCK] FATAL: grep -P (PCRE) regex engine failed or unsupported in this shell. Fail-Closed abort."
-    exit 1
-fi
+# KINTAI Quality Pipeline - Pre-Commit Hard-Gate (Staged Blob & Fail-Closed Edition)
 
 # 1. Author Verification
 AUTHOR_EMAIL=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\(.*\)>.*/\1/p')

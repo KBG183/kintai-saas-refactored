@@ -90,14 +90,26 @@ function Save-Queue($queueObj) {
 function Test-EvidenceStructure([string]$ev) {
     if ([string]::IsNullOrWhiteSpace($ev)) { return $false }
     # Strict Structured Pattern: [TestClass#method | commit: <sha>] or [path:L<start>-L<end> | commit: <sha>]
-    $testPattern = '\[(?<class>[A-Za-z0-9_.$]+)#(?<method>[A-Za-z0-9_]+)\s*\|\s*commit:\s*(?<commit>[A-Za-z0-9]+)\]'
-    $codePattern = '\[(?<path>[A-Za-z0-9_.\\/-]+):L?(?<start>\d+)(?:-L?(?<end>\d+))?\s*\|\s*commit:\s*(?<commit>[A-Za-z0-9]+)\]'
-    $genericTestPattern = '(?i)(?:test|spec|commit|assert|junit|#).*commit:\s*[A-Za-z0-9]+'
-    
-    if ($ev -match $testPattern -or $ev -match $codePattern -or ($ev.Length -ge 15 -and $ev -match $genericTestPattern)) {
-        return $true
+    $testPattern = '^\[(?<class>[A-Za-z0-9_.$]+)#(?<method>[A-Za-z0-9_]+)\s*\|\s*commit:\s*(?<commit>[A-Za-z0-9]{7,40}|HEAD)\]$'
+    $codePattern = '^\[(?<path>[A-Za-z0-9_.\\/-]+):L?(?<start>\d+)(?:-L?(?<end>\d+))?\s*\|\s*commit:\s*(?<commit>[A-Za-z0-9]{7,40}|HEAD)\]$'
+
+    $commitSha = $null
+    if ($ev.Trim() -match $testPattern) {
+        $commitSha = $Matches['commit']
+    } elseif ($ev.Trim() -match $codePattern) {
+        $commitSha = $Matches['commit']
+    } else {
+        return $false
     }
-    return $false
+
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = & git -C $projectRoot rev-parse --verify --quiet "${commitSha}^{commit}" 2>$null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
 }
 
 switch ($Action) {

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    OpenAI Codex CLI Invocation Forwarder (Redirected to Unified call_ai.ps1)
+    Thin Wrapper -> Shared Quality Engine (call_codex.ps1)
 #>
 [CmdletBinding()]
 param(
@@ -20,6 +20,9 @@ param(
     [int]$TimeoutSeconds = 180,
 
     [Parameter(Mandatory = $false)]
+    [string]$ProjectRoot = "",
+
+    [Parameter(Mandatory = $false)]
     [switch]$VerboseOutput = $false
 )
 
@@ -27,29 +30,24 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
 
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$unifiedRunner = Join-Path $scriptDir "call_ai.ps1"
+$sharedScript = Join-Path $env:USERPROFILE ".gemini\quality-engine\call_codex.ps1"
+if (-not (Test-Path -LiteralPath $sharedScript)) {
+    throw "SHARED_ENGINE_NOT_FOUND: $sharedScript"
+}
 
-$runnerParams = @{
-    Provider       = "Codex"
+if (-not $ProjectRoot) {
+    $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+}
+
+$forward = @{
     TimeoutSeconds = $TimeoutSeconds
+    ProjectRoot    = $ProjectRoot
 }
-$tempPromptFile = $null
-try {
-    if ($Prompt -and -not $PromptFile) {
-        $tempPromptFile = [System.IO.Path]::GetTempFileName()
-        [System.IO.File]::WriteAllText($tempPromptFile, $Prompt, [System.Text.Encoding]::UTF8)
-        $runnerParams["PromptFile"] = $tempPromptFile
-    } elseif ($PromptFile) {
-        $runnerParams["PromptFile"] = $PromptFile
-    }
-    if ($ContextFile) { $runnerParams["ContextFile"] = $ContextFile }
-    if ($Model) { $runnerParams["Model"] = $Model }
+if ($Prompt) { $forward['Prompt'] = $Prompt }
+if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
+if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
+if ($Model) { $forward['Model'] = $Model }
+if ($VerboseOutput) { $forward['VerboseOutput'] = $true }
 
-    & $unifiedRunner @runnerParams
-    exit $LASTEXITCODE
-} finally {
-    if ($tempPromptFile -and (Test-Path -LiteralPath $tempPromptFile)) {
-        Remove-Item -LiteralPath $tempPromptFile -Force -ErrorAction SilentlyContinue
-    }
-}
+& $sharedScript @forward
+exit $LASTEXITCODE

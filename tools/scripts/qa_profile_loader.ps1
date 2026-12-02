@@ -134,8 +134,29 @@ function Get-QaProfile {
     if ($null -eq $profile.PSObject.Properties['funnel'] -or @($profile.funnel.high_risk_patterns).Count -eq 0) {
         throw "PROFILE_INVALID: funnel.high_risk_patterns must be a non-empty array."
     }
+    if ($null -ne $profile.funnel.PSObject.Properties['max_batch_files']) {
+        $mbf = [int]$profile.funnel.max_batch_files
+        if ($mbf -lt 1 -or $mbf -gt 50) {
+            throw "PROFILE_INVALID_FUNNEL: funnel.max_batch_files ($mbf) must be within 1..50."
+        }
+    }
+    if ($null -ne $profile.funnel.PSObject.Properties['max_batch_chars']) {
+        $mbc = [int]$profile.funnel.max_batch_chars
+        if ($mbc -lt 1000 -or $mbc -gt 100000) {
+            throw "PROFILE_INVALID_FUNNEL: funnel.max_batch_chars ($mbc) must be within 1000..100000."
+        }
+    }
+    if ($null -ne $profile.funnel.PSObject.Properties['spot_check_percent']) {
+        $scp = [int]$profile.funnel.spot_check_percent
+        if ($scp -lt 0 -or $scp -gt 100) {
+            throw "PROFILE_INVALID_FUNNEL: funnel.spot_check_percent ($scp) must be within 0..100."
+        }
+    }
     if ($null -eq $profile.PSObject.Properties['sanitization'] -or @($profile.sanitization.citation_extensions).Count -eq 0) {
         throw "PROFILE_INVALID: sanitization.citation_extensions must be a non-empty array."
+    }
+    if ($null -ne $profile.PSObject.Properties['output_contract_prompt'] -and -not [string]::IsNullOrWhiteSpace("$($profile.output_contract_prompt)")) {
+        $null = Resolve-SafeRepoPath -ProjectRoot $rootFull -RelativePath "$($profile.output_contract_prompt)" -MustExist
     }
 
     # Validate domains and referenced prompt / fallback paths
@@ -146,6 +167,13 @@ function Get-QaProfile {
     foreach ($dProp in $profile.domains.PSObject.Properties) {
         $dObj = $dProp.Value
         if ($null -eq $dObj) { throw "PROFILE_INVALID: Domain '$($dProp.Name)' is null." }
+        if ($null -ne $dObj.PSObject.Properties['path_regex'] -and -not [string]::IsNullOrWhiteSpace("$($dObj.path_regex)")) {
+            try {
+                $null = [regex]::new("$($dObj.path_regex)", [System.Text.RegularExpressions.RegexOptions]::None, [TimeSpan]::FromSeconds(2))
+            } catch {
+                throw "PROFILE_INVALID_REGEX: Domain '$($dProp.Name).path_regex' is invalid ($($_.Exception.Message))."
+            }
+        }
         if ($null -ne $dObj.PSObject.Properties['prompts'] -and $null -ne $dObj.prompts) {
             foreach ($pRel in @($dObj.prompts)) {
                 $null = Resolve-SafeRepoPath -ProjectRoot $rootFull -RelativePath "$pRel" -MustExist
@@ -202,6 +230,19 @@ function Get-QaProfile {
         }
     }
 
+    # Validate optional local_tuning
+    if ($null -ne $profile.PSObject.Properties['local_tuning'] -and $null -ne $profile.local_tuning) {
+        $lt = $profile.local_tuning
+        foreach ($npField in @('stage1_num_predict', 'l1_num_predict', 'l2_num_predict', 'skeptic_num_predict')) {
+            if ($null -ne $lt.PSObject.Properties[$npField]) {
+                $npVal = [int]$lt.$npField
+                if ($npVal -lt 128 -or $npVal -gt 16384) {
+                    throw "PROFILE_INVALID_TUNING: local_tuning.$npField ($npVal) must be within 128..16384."
+                }
+            }
+        }
+    }
+
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
         $hashBytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($rawJson))
@@ -234,35 +275,62 @@ function Invoke-DeterministicGatePreset {
     }
 
     $rootFull = [System.IO.Path]::GetFullPath($ProjectRoot)
-    $job = Start-Job -ScriptBlock {
-        param($workDir, $presetName)
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        $OutputEncoding = [System.Text.Encoding]::UTF8
-        Set-Location -LiteralPath $workDir
-        $ErrorActionPreference = 'Continue'
-        switch ($presetName) {
-            "gradle_check" { $out = & cmd.exe /c "gradlew.bat check --no-daemon --quiet 2>&1"; $code = $LASTEXITCODE }
-            "maven_test"   { $out = & mvn -B test 2>&1; $code = $LASTEXITCODE }
-            "pytest"       { $out = & pytest -q 2>&1; $code = $LASTEXITCODE }
-            "npm_test"     { $out = & npm test 2>&1; $code = $LASTEXITCODE }
+    $isWin = ($env:OS -eq 'Windows_NT')
+    $fileName = ""
+    $argStr = ""
+    switch ($Preset) {
+        "gradle_check" {
+            if ($isWin) {
+                $fileName = "cmd.exe"
+                $argStr = "/c gradlew.bat check --no-daemon --quiet"
+            } else {
+                $fileName = "./gradlew"
+                $argStr = "check --no-daemon --quiet"
+            }
         }
-        [pscustomobject]@{
-            ExitCode = [int]$code
-            Output   = (@($out | Select-Object -Last 500) -join "`n")
-        }
-    } -ArgumentList $rootFull, $Preset
+        "maven_test" { $fileName = "mvn"; $argStr = "-B test" }
+        "pytest"     { $fileName = "pytest"; $argStr = "-q" }
+        "npm_test"   { $fileName = "npm"; $argStr = "test" }
+    }
 
-    $completed = Wait-Job -Job $job -Timeout $TimeoutSeconds
-    if ($null -eq $completed -or $job.State -ne "Completed") {
-        Stop-Job -Job $job -ErrorAction SilentlyContinue
-        Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    $pinfo = New-Object System.Diagnostics.ProcessStartInfo
+    $pinfo.FileName = $fileName
+    $pinfo.Arguments = $argStr
+    $pinfo.WorkingDirectory = $rootFull
+    $pinfo.UseShellExecute = $false
+    $pinfo.CreateNoWindow = $true
+    $pinfo.RedirectStandardOutput = $true
+    $pinfo.RedirectStandardError = $true
+    $pinfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $pinfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+
+    $proc = [System.Diagnostics.Process]::Start($pinfo)
+    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+    $stderrTask = $proc.StandardError.ReadToEndAsync()
+
+    $finished = $proc.WaitForExit($TimeoutSeconds * 1000)
+    if (-not $finished) {
+        try {
+            if ($isWin) {
+                & taskkill /T /F /PID $proc.Id 2>&1 | Out-Null
+            } else {
+                $proc.Kill()
+            }
+        } catch {
+            try { $proc.Kill() } catch {}
+        }
         throw "DETERMINISTIC_GATE_TIMEOUT: Preset '$Preset' exceeded ${TimeoutSeconds}s timeout."
     }
-    $res = Receive-Job -Job $job
-    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+
+    $null = [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 5000)
+    $outText = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { "" }
+    $errText = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { "" }
+    $combinedLines = @(($outText + "`n" + $errText) -split "`r?`n" | Where-Object { $_ -ne "" })
+    $tailOut = @($combinedLines | Select-Object -Last 500) -join "`n"
+
     return @{
-        ExitCode = [int]$res.ExitCode
-        Output   = "$($res.Output)"
+        ExitCode = [int]$proc.ExitCode
+        Output   = $tailOut
     }
 }
 

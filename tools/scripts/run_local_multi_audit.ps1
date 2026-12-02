@@ -29,7 +29,10 @@ param(
 
     [Parameter(Mandatory = $false)]
     [ValidateSet("off", "low", "medium", "xhigh")]
-    [string]$ThinkLevel = "off"
+    [string]$ThinkLevel = "off",
+
+    [Parameter(Mandatory = $false)]
+    [string]$ProfilePath = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +43,22 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 if (-not (Test-Path (Join-Path $projectRoot "build.gradle"))) {
     $projectRoot = (Get-Location).Path
+}
+
+$profileLoader = Join-Path $scriptDir "qa_profile_loader.ps1"
+$qaProfile = $null
+if (Test-Path -LiteralPath $profileLoader) {
+    . $profileLoader
+    $qaProfile = Get-QaProfile -ProjectRoot $projectRoot -ProfilePath $ProfilePath
+    if (-not $PSBoundParameters.ContainsKey('Model') -and $qaProfile.models.qwen_model) {
+        $Model = "$($qaProfile.models.qwen_model)"
+    }
+}
+$l1NumPredict = if ($qaProfile -and $qaProfile.local_tuning -and $qaProfile.local_tuning.l1_num_predict) { [int]$qaProfile.local_tuning.l1_num_predict } else { 2048 }
+$contractText = ""
+if ($qaProfile -and $qaProfile.output_contract_prompt) {
+    $cAbs = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath "$($qaProfile.output_contract_prompt)" -MustExist
+    $contractText = [System.IO.File]::ReadAllText($cAbs, [System.Text.Encoding]::UTF8).Trim()
 }
 
 $timestamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
@@ -67,30 +86,22 @@ if ($Files -and $Files.Count -gt 0) {
         Where-Object { $_.FullName -match '\.(java|xml|sql)$' } | 
         Select-Object -ExpandProperty FullName)
 } else {
+    $oldGitEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
-        # 1.1 Diff against HEAD
-        $rawDiff = & git -C $projectRoot diff --name-only HEAD
-        foreach ($line in ($rawDiff -split "`r?`n")) {
-            $trimmed = $line.Trim()
+        $rawDiff = @(& git -c core.quotepath=false -C $projectRoot diff --name-only --diff-filter=ACMRT HEAD 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "git diff failed: $($rawDiff -join ' ')" }
+        $rawUntracked = @(& git -c core.quotepath=false -C $projectRoot ls-files --others --exclude-standard 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "git ls-files failed: $($rawUntracked -join ' ')" }
+        foreach ($cand in (@($rawDiff) + @($rawUntracked))) {
+            $trimmed = "$cand".Trim().Replace('\', '/')
             if ($trimmed -and ($trimmed -match '\.(java|xml|sql)$')) {
-                $p = Join-Path $projectRoot $trimmed
-                if (Test-Path $p) { $targetFiles += (Resolve-Path $p).Path }
+                $p = if ($qaProfile) { Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath $trimmed } else { Join-Path $projectRoot $trimmed }
+                if (Test-Path -LiteralPath $p -PathType Leaf) { $targetFiles += (Resolve-Path -LiteralPath $p).Path }
             }
         }
-
-        # 1.2 Untracked and staged files via git status --porcelain
-        $rawStatus = & git -C $projectRoot status --porcelain
-        foreach ($statusLine in ($rawStatus -split "`r?`n")) {
-            if ($statusLine.Length -ge 4) {
-                $statusFile = $statusLine.Substring(3).Trim().Trim('"')
-                if ($statusFile -match '\.(java|xml|sql)$') {
-                    $p = Join-Path $projectRoot $statusFile
-                    if (Test-Path $p) { $targetFiles += (Resolve-Path $p).Path }
-                }
-            }
-        }
-    } catch {
-        Write-Warning "Git detection encountered: $($_.Exception.Message)"
+    } finally {
+        $ErrorActionPreference = $oldGitEap
     }
 }
 
@@ -192,6 +203,9 @@ foreach ($roleKey in $roleAssignments.Keys) {
     [System.IO.File]::WriteAllText($bundleFile, $sb.ToString(), [System.Text.Encoding]::UTF8)
 
     $rolePrompt = [System.IO.File]::ReadAllText($roleInfo.PromptFile, [System.Text.Encoding]::UTF8)
+    if (-not [string]::IsNullOrWhiteSpace($contractText)) {
+        $rolePrompt = "$rolePrompt`n`n---`n`n$contractText"
+    }
     $roleOutputFile = Join-Path $roleBundleDir "report.md"
 
     $passStart = Get-Date
@@ -202,7 +216,9 @@ foreach ($roleKey in $roleAssignments.Keys) {
             -OutputFile $roleOutputFile `
             -SystemPromptOverride $rolePrompt `
             -Model $Model `
-            -ThinkLevel $ThinkLevel
+            -ThinkLevel $ThinkLevel `
+            -AutoCtx `
+            -NumPredict $l1NumPredict
         
         $hermesExit = $LASTEXITCODE
         if ($hermesExit -ne 0) {
@@ -225,6 +241,12 @@ foreach ($roleKey in $roleAssignments.Keys) {
                 $rObj = [System.IO.File]::ReadAllText($roleReportJson, [System.Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
                 if ($rObj.done_reason -cne "stop") {
                     $engineFailures.Add("$($roleInfo.Name) truncated: done_reason=$($rObj.done_reason)")
+                } elseif ($rObj.verdict -cne "PASS") {
+                    if ($rObj.findings -is [array] -and $rObj.findings.Count -gt 0) {
+                        foreach ($item in $rObj.findings) { $allFindings.Add($item) }
+                    } else {
+                        $engineFailures.Add("$($roleInfo.Name) returned non-PASS verdict='$($rObj.verdict)' with 0 findings.")
+                    }
                 } elseif ($rObj.findings -is [array] -and $rObj.findings.Count -gt 0) {
                     foreach ($item in $rObj.findings) { $allFindings.Add($item) }
                 } else {
@@ -247,6 +269,14 @@ foreach ($roleKey in $roleAssignments.Keys) {
                     $parsed = $jsonMatches[$jsonMatches.Count - 1].Groups[1].Value | ConvertFrom-Json
                     $items = if ($parsed -is [array]) { $parsed } elseif ($parsed.findings -is [array]) { $parsed.findings } else { @() }
                     foreach ($item in $items) { $allFindings.Add($item) }
+                    if ($parsed -isnot [array] -and $null -ne $parsed.PSObject.Properties['verdict']) {
+                        $pVerdict = "$($parsed.verdict)".Trim()
+                        if ($pVerdict -cne "PASS" -and $items.Count -eq 0) {
+                            $engineFailures.Add("$($roleInfo.Name) markdown fallback returned non-PASS verdict='$pVerdict' with 0 findings.")
+                        }
+                    } elseif ($parsed -isnot [array] -and $items.Count -eq 0 -and $rawText -notmatch '(?i)verdict[\s\*:]+pass') {
+                        $engineFailures.Add("$($roleInfo.Name) markdown fallback missing PASS verdict with 0 findings.")
+                    }
                 } catch {
                     $errMsg = "$($roleInfo.Name) JSON schema parsing failed: $($_.Exception.Message)"
                     Write-Host "  [FAIL] $errMsg" -ForegroundColor Red

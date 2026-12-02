@@ -117,6 +117,12 @@ try {
     }
 
     Write-Fixture 'manual_KO.md' $hangul
+    $jamo = [string][char]0x1100
+    Write-Fixture 'jamo_leak.txt' $jamo
+    Assert-Gate Full FAIL 'Hangul Jamo untracked'
+    Invoke-FixtureGit @('add', '--', 'jamo_leak.txt')
+    Assert-Gate Staged FAIL 'Hangul Jamo staged'
+    Invoke-FixtureGit @('rm', '-q', '-f', '--', 'jamo_leak.txt')
     Write-Fixture 'sub/build/ignored.txt' $userToken
     Write-Fixture 'scratch/ignored.txt' $userToken
     Write-Fixture 'tools/scripts/verify_sanitization.ps1' $userToken

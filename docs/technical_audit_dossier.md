@@ -202,11 +202,12 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-04) | `AttendanceService.java:283-299` | 修正申請時に他スタッフ・他店舗の `attendanceId` を指定して既存勤怠を不正に上書き可能なIDOR脆弱性 | 元データ所有者・所属店舗・勤務基準日の完全一致検証および給与確定チェック | 2026-11-30<br>(決定論的ゲート) | **PASS** |
 | **Medium** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-05) | `AttendanceService.java:419-426` | 修正申請承認時に更新対象の勤怠データが確定済み給与に属する場合の二重更新リスク | 更新対象エンティティの `isPayrollConfirmedForDate` および店舗ID再検証 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
 | **High** | 2026-11-30<br>(Day 3 監査 DEFECT-D3-06) | `AttendanceService.java:151-155, 518-522` | 確定・支払済み給与期間に対する退勤打刻および管理者強制締め遮断ガードの欠落 | `handleClockOut` および `forceCloseAttendance` への給与確定遮断ガード配備 | 2026-11-30<br>(決定論的ゲート) | **PASS** |
-| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-01 / 07) | `call_ai.ps1`, `call_claude.ps1`, `tools/prompts/*.md` | モデル別の出力形式不一致・`max_tokens`不足による出力途切れ・Mode 2領収書未検証リスク | `HERMES-CONTRACT-v2` JSON契約統一、`max_tokens=16384`標準化、Mode 2領収書Fail-Closedゲート実装 | 2026-12-01<br>(決定論的ゲート) | **PASS** |
-| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-02 / 04) | `tools/hooks/pre-commit`, `build.gradle`, `verify_sanitization.ps1` | 旧プロジェクト残骸（`VerifySRS.exe`）、`tools/`配下の静的検査漏れ、Git Bash環境での複数`git`配列エラー | `pre-commit`再構築、`verifyZeroKorean`/`verifySanitization`範囲拡張、Git Bash用`@(...)[0].Source`修正（回帰47件通過） | 2026-12-01<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-01 / DEFECT-INFRA-07) | `call_ai.ps1`, `call_claude.ps1`, `tools/prompts/*.md` | モデル別の出力形式不一致・`max_tokens`不足による出力途切れ・Mode 2領収書未検証リスク | `HERMES-CONTRACT-v2` JSON契約統一、`max_tokens=16384`標準化、Mode 2領収書Fail-Closedゲート実装 | 2026-12-01<br>(決定論的ゲート) | **PASS** |
+| **High** | 2026-12-01<br>(QA監査 DEFECT-INFRA-02 / DEFECT-INFRA-04) | `tools/hooks/pre-commit`, `build.gradle`, `verify_sanitization.ps1` | 旧プロジェクト残骸（`VerifySRS.exe`）、`tools/`配下の静的検査漏れ、Git Bash環境での複数`git`配列エラー | `pre-commit`再構築、`verifyZeroKorean`/`verifySanitization`範囲拡張、Git Bash用`@(...)[0].Source`修正（回帰47件通過） | 2026-12-01<br>(決定論的ゲート) | **PASS** |
 | **High** | 2026-12-01<br>(設計交差監査 ARCH-01 / 02 / 03) | `qa-profile.json`, `qa_profile_loader.ps1`, `run_funnel_audit.ps1` | 自由引数（`command_args`）許容、Windows Junction/ReparsePoint経由のパス脱出、`.properties`/`.yaml`高リスク漏れ | 自由引数禁止（許可プリセット限定）、`Resolve-SafeRepoPath`によるReparsePoint遮断、拡張子・高リスク判定統一（受入5件通過） | 2026-12-01<br>(受入テスト・Qwen 27B) | **PASS** |
 | **High** | 2026-12-01<br>(ローカル27B監査 ADV-001 / 002) | `qa_profile_loader.ps1`, `run_kintai_pipeline.ps1` | `Invoke-DeterministicGatePreset`のタイムアウト未強制、Windows `\`区切りによる`INFRA_QA`正規表現不一致、`models`/`num_ctx`未検証 | `Start-Job`タイムアウトおよび出力500行上限強制、`/`正規化後のドメイン判定、`models`/`num_ctx`必須検証追加 | 2026-12-01<br>(ローカル27B・実機検証) | **PASS** |
 | **Medium** | 2026-12-01<br>(運用最適化 DEFECT-INFRA-06) | `run_funnel_audit.ps1`, `run_kintai_pipeline.ps1`, `qa_profile_loader.ps1` | 低リスクファイル単独送信によるレイテンシ増大、キャッシュキーの契約/設定変更未反映、手動`ThinkLevel`指定依存 | Stage 1マニフェスト1対1検証付きバッチ選別、プロフィール/エンジンハッシュ入りキャッシュキー、`Resolve-AutoThinkLevel`導入 | 2026-12-01<br>(スモーク・決定論的ゲート) | **PASS** |
+| **High** | 2026-12-02<br>(QAパイプライン交差是正 QA-01~08) | `run_kintai_pipeline.ps1`, `run_local_multi_audit.ps1`, `run_funnel_audit.ps1`, `verify_sanitization.ps1`, `build.gradle`, `call_ai.ps1` | Qwen/Markdown代替経路の非PASS判定漏れ、実行間プロモートリスト共有、Stage 4前キャッシュ確定、`GIT_INDEX_FILE`削除、ID単位完了状態不整合 | 非PASS判定の完全捕捉、実行固有パス分離とArtifact所有権検証、Stage 4後キャッシュ確定、インデックス環境変数保持、ID単位整合性検証、`MaxTokens=32768`化 | 2026-12-02<br>(決定論的ゲート・Qwen 27B) | **PASS** |
 
 ---
 
@@ -240,6 +241,10 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **22** | 2026-12-01 16:06 | Phase 1 コア・プロフィール監査 (Chunk 1) | Local Qwen 27B (`think=low`) | 288.50s | 9,184 | 12,507 | 44.2 tps | **FAIL -> PASS** | `(local-archive: 20261201_070142_c2eb9810)` |
 | **23** | 2026-12-01 16:10 | Phase 1 連携差分監査 (Chunk 2) | Local Qwen 27B (`think=low`) | 209.82s | 10,015 | 9,038 | 44.3 tps | **FAIL -> PASS** | `(local-archive: 20261201_070639_ee1a67b8)` |
 | **24** | 2026-12-01 16:11 | Phase 1 是正後 決定論的・受入ゲート | Gradle 9.8.1 / QA Profile Gate (5/5) / Sanitization (47/47) | 12.71s | — | — | — | **PASS** | `BUILD SUCCESSFUL (8 tasks)` |
+| **25** | 2026-12-02 13:37 | QA是正後 決定論的品質ゲート全数通過 | Gradle 9.8.1 / JUnit 5 / QA Profile (6/6) / Sanitization (49/49) | 45.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (9 tasks)` |
+| **26** | 2026-12-02 13:37 | QA是正後 修正差分スライス監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 25.20s | 9,912 | 798 | 48.5 tps | **PASS (検証完了)** | `(local-archive: 20261202_043651_e6b4ab54)` |
+| **27** | 2026-12-02 13:45 | スキーマ契約ゲート追加後 決定論的検証 | Gradle 9.8.1 / JUnit 5 / Schema Contract Gate (10/10) | 78.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (9 tasks)` |
+| **28** | 2026-12-02 13:46 | 再発防止4装置 実装差分スライス監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 35.51s | 14,520 | 1,310 | 47.3 tps | **PASS (P0/P1 0件)** | `(local-archive: 20261202_044620_e8453cc1)` |
 
 ---
 
