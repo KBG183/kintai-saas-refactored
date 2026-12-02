@@ -58,7 +58,10 @@ param(
     [int]$MaxCloudCallsPerRun = 0,
 
     [Parameter(Mandatory = $false)]
-    [string]$HumanOverrideReason = ""
+    [string]$HumanOverrideReason = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$PrintBundleHashOnly = $false
 )
 
 $ErrorActionPreference = 'Stop'
@@ -371,6 +374,10 @@ $auditCacheDir = Join-Path $projectRoot "audit\cache"
 if (-not (Test-Path $auditCacheDir)) { [void][System.IO.Directory]::CreateDirectory($auditCacheDir) }
 
 $bundleHash = (Get-FileHash -LiteralPath $bundleFile -Algorithm SHA256).Hash.Substring(0, 16)
+if ($PrintBundleHashOnly) {
+    Write-Host "BUNDLE_HASH=$bundleHash" -ForegroundColor Cyan
+    exit 0
+}
 $cachedPassProviders = @{}
 
 function Test-AtomicCache([string]$provider, [string]$model, [string]$hash) {
@@ -1025,7 +1032,7 @@ if ($isL1Only) {
             param($caller, $promptPath, $bundleFile, $timeout)
             [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
             $OutputEncoding = [System.Text.Encoding]::UTF8
-            & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout
+            & powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $caller -PromptFile $promptPath -ContextFile $bundleFile -TimeoutSeconds $timeout -ExplicitApproval
             return $LASTEXITCODE
         }
         $cloudJobs["Claude"] = Start-Job -ScriptBlock $cloudBlock -ArgumentList $callerClaude, $claudePromptPath, $bundleFile, $TimeoutSeconds
@@ -1510,12 +1517,14 @@ if ($staleFiles.Count -gt 0) {
 } else {
     $citationErrors = 0
     $citationCount = 0
+    $truncatedReports = 0
     $citExtAlt = ((@($qaProfile.sanitization.citation_extensions) | ForEach-Object { [regex]::Escape("$_") }) -join '|')
     $citRegex = "\[(?<path>[^\]\r\n]+?\.(?:$citExtAlt))\s*:\s*L?(?<line>\d+)\]"
 
     foreach ($rf in $aiReportFiles) {
         $txt = [System.IO.File]::ReadAllText($rf, [System.Text.Encoding]::UTF8)
         if ([string]::IsNullOrWhiteSpace($txt) -or $txt.Trim().Length -lt 50) {
+            $truncatedReports++
             $failClosedReasons.Add("TRUNCATED_OR_EMPTY report: $(Split-Path $rf -Leaf)")
         }
         $matches = [regex]::Matches($txt, $citRegex)
@@ -1546,14 +1555,18 @@ if ($staleFiles.Count -gt 0) {
         }
     }
 
-    if ($citationErrors -gt 0) {
-        $failClosedReasons.Add("PROOF_FIRST_FAIL: $citationErrors invalid/hallucinated line citations detected.")
-        $pipelineResults["Stage 4: Proof-First Verifier"] = "FAIL ($citationErrors/$citationCount invalid)"
+    if ($citationErrors -gt 0 -or $truncatedReports -gt 0) {
+        if ($citationErrors -gt 0) {
+            $failClosedReasons.Add("PROOF_FIRST_FAIL: $citationErrors invalid/hallucinated line citations detected.")
+        }
+        $pipelineResults["Stage 4: Proof-First Verifier"] = "FAIL ($citationErrors/$citationCount invalid, $truncatedReports truncated)"
     } else {
         $pipelineResults["Stage 4: Proof-First Verifier"] = "PASS ($citationCount citations verified)"
-        if ($failClosedReasons.Count -eq 0 -and $null -ne $pendingCloudCaches) {
+        if ($null -ne $pendingCloudCaches) {
             foreach ($pCache in $pendingCloudCaches) {
-                Save-AtomicCache $pCache.Provider $pCache.Model $pCache.Key "PASS" $pCache.Report
+                if (-not [string]::IsNullOrWhiteSpace($pCache.Report) -and (Test-Path -LiteralPath $pCache.Report -PathType Leaf)) {
+                    Save-AtomicCache $pCache.Provider $pCache.Model $pCache.Key "PASS" $pCache.Report
+                }
             }
         }
     }
