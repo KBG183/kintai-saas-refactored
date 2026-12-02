@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0",
+  "project_meta": {
+    "id": "kintai-refactored",
+    "name": "KINTAI Refactored SaaS",
+    "tech_stack": ["java", "spring-boot", "mybatis"]
+  },
+  "build_and_test": {
+    "check": { "executable": "cmd", "arguments": ["/c", "gradlew.bat", "check", "--no-daemon"] },
+    "test": { "executable": "cmd", "arguments": ["/c", "gradlew.bat", "test", "--no-daemon"] },
+    "compile": { "executable": "cmd", "arguments": ["/c", "gradlew.bat", "compileJava", "--no-daemon"] }
+  },
+  "risk_routing": {
+    "high_risk_patterns": [
+      "*Service.java",
+      "*Calculator.java",
+      "*Mapper.xml",
+      "*.sql",
+      "*SecurityConfig*.java",
+      "src/main/resources/application*.yml",
+      "src/main/resources/application*.properties",
+      "build.gradle*"
+    ],
+    "random_spot_check_ratio": 0.0
+  },
+  "domain_rules": [
+    {
+      "id": "labor_law_37",
+      "prompt_path": "tools/prompts/audit_labor_law_37.md",
+      "target_patterns": ["*Payroll*", "*Salary*", "*Wage*", "*Labor*", "*Calculator*"]
+    },
+    {
+      "id": "concurrency_lock",
+      "prompt_path": "tools/prompts/audit_concurrency_lock.md",
+      "target_patterns": ["*Shift*", "*Mapper.xml", "*.sql"]
+    },
+    {
+      "id": "idor_security",
+      "prompt_path": "tools/prompts/audit_idor_security.md",
+      "target_patterns": ["*Controller*.java", "*Attendance*", "*SecurityConfig*", "src/main/resources/application*"]
+    }
+  ],
+  "sanitization": {
+    "forbidden_patterns": [
+      "(?i)(?:spring\\.datasource\\.)?password\\s*[:=]\\s*(?!\\$\\{[A-Za-z0-9_]+\\}\\s*$)[^\\s\"']+",
+      "(?i)(?:jwt\\.)?secret\\s*[:=]\\s*(?!\\$\\{[A-Za-z0-9_]+\\}\\s*$)[^\\s\"']+"
+    ],
+    "exclude_paths": ["build/", ".gradle/", "audit/", "scratch/", "logs/", "*_KO*"]
+  },
+  "governance": {
+    "zero_korean_scan": true,
+    "finding_queue_path": "audit/finding_queue.json",
+    "audit_log_path": "docs/daily_audit_temp.log",
+    "evidence_path": "audit/runs",
+    "timeout_seconds": 300,
+    "max_input_bytes": 131072,
+    "proof_tests": []
+  },
+  "ai_endpoints": {
+    "qwen": { "url": "http://localhost:11434/api/generate", "model": "qwen27b:latest" },
+    "claude": { "url": "https://api.anthropic.com/v1/messages", "model": "claude-sonnet-5-5" },
+    "codex": { "executable": "codex", "model": "gpt-6.2-sol" }
+  }
+}
