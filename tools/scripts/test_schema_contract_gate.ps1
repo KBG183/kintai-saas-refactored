@@ -141,11 +141,21 @@ try {
     $errOut = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $callAiPath -Provider Codex -Prompt "12345678901234567890" -MaxPromptChars 10 -ProjectRoot $repoRoot 2>&1
     $capExit = $LASTEXITCODE
     Assert-True ($capExit -ne 0 -and (($errOut -join "`n") -match 'PROMPT_SIZE_LIMIT_EXCEEDED')) "MaxPromptChars blocks oversized prompt"
+
+    # 8. Dynamic wrapper forwarding + shared engine budget guard
+    $budgetDir = Join-Path $tmpDir "scratch\runs"
+    [void][System.IO.Directory]::CreateDirectory($budgetDir)
+    $budgetFile = Join-Path $budgetDir "cloud_budget_wrapper_test.count"
+    [System.IO.File]::WriteAllText($budgetFile, "1", [System.Text.Encoding]::UTF8)
+
+    $budgetOut = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $callAiPath -Provider Codex -Prompt "hello" -ProjectRoot $tmpDir -MaxCloudCallsPerSession 1 -BudgetSessionId "wrapper_test" 2>&1
+    $budgetExit = $LASTEXITCODE
+    Assert-True ($budgetExit -ne 0 -and (($budgetOut -join "`n") -match 'CLOUD_SESSION_BUDGET_EXCEEDED')) "Wrapper forwards MaxCloudCallsPerSession and blocks exceeded budget"
 } finally {
     if (Test-Path -LiteralPath $tmpDir) {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-Write-Host "test_schema_contract_gate PASS ($passed/10 assertions)" -ForegroundColor Green
+Write-Host "test_schema_contract_gate PASS ($passed/11 assertions)" -ForegroundColor Green
 exit 0

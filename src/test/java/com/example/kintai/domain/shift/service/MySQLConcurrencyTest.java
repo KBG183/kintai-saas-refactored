@@ -8,10 +8,13 @@ import com.example.kintai.domain.member.mapper.MemberMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -114,12 +117,10 @@ class MySQLConcurrencyTest {
             try (Connection initConn = DriverManager.getConnection(
                     MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword());
                  Statement stmt = initConn.createStatement()) {
-                for (String statement : cleanedSql.split(";")) {
-                    String s = statement.trim();
-                    if (!s.isEmpty()) {
-                        stmt.execute(s);
-                    }
-                }
+                ScriptUtils.executeSqlScript(
+                    initConn,
+                    new ByteArrayResource(cleanedSql.getBytes(StandardCharsets.UTF_8))
+                );
                 stmt.execute("INSERT IGNORE INTO member (member_id, email, password, name, phone, role) "
                         + "VALUES (1, 'owner@test.invalid', 'hash', 'Owner', '09000000000', 'ROLE_OWNER')");
                 stmt.execute("INSERT IGNORE INTO member (member_id, email, password, name, phone, role) "

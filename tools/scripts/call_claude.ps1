@@ -58,7 +58,7 @@ if ($PSBoundParameters.ContainsKey('Prompt')) { $forward['Prompt'] = $Prompt }
 if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
 if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
 if ($System) { $forward['System'] = $System }
-if ($ExplicitApproval) { $forward['ExplicitApproval'] = $true }
+if ($ExplicitApproval -or $env:KINTAI_L2_APPROVAL -eq '1') { $forward['ExplicitApproval'] = $true }
 if ($Quiet) { $forward['Quiet'] = $true }
 
 & $sharedScript @forward

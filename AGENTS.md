@@ -69,7 +69,7 @@ flowchart LR
 | **Day 1** | **完了** | `main`（ベースライン） | 労働基準法第37条計算エンジン統合、5層ハイブリッド検証環境およびArchUnitゲート構築 |
 | **Day 2** | **完了** | `feature/auth-security` | Spring Security 6 セッション認証、RBAC権限分離、IDOR防御、9大欠陥全数是正 |
 | **Day 3** | **完了** | `feature/attendance-punch` | 4打刻ステートマシン、非同期UI連携、ゴースト打刻締め処理、IDOR多重防御 |
-| **Day 4** | 待機 | `feature/shift-request` | FullCalendar連携 希望勤務シフト申請、最大16時間拘束バリデーション |
+| **Day 4** | **完了** | `feature/shift-request` | FullCalendar連携 希望勤務シフト申請、最大16時間拘束バリデーション |
 | **Day 5** | 待機 | `feature/shift-confirm` | 店舗管理者シフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** 同時実行制御 |
 | **Day 6** | 待機 | `feature/labor-calc-engine` | **日本労働基準法第37条 6段階法定割増精密計算エンジン** |
 | **Day 7** | 待機 | `feature/payroll-batch` | 月次給与自動集計バッチ、未処理勤怠ガード、1円単位端数処理（`HALF_UP`） |

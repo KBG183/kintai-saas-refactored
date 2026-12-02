@@ -1,7 +1,7 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.3.1 (Day 1〜3 統合ベースライン・QAパイプライン2層論理分離および欠陥是正反映)  
-**最終更新日**: 2026-12-01  
+**文書バージョン**: v1.4 (Day 4 シフト希望申請・FullCalendar連携・Mode 2交差検証完了)  
+**最終更新日**: 2026-12-02  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
 
@@ -208,6 +208,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-12-01<br>(ローカル27B監査 ADV-001 / 002) | `qa_profile_loader.ps1`, `run_kintai_pipeline.ps1` | `Invoke-DeterministicGatePreset`のタイムアウト未強制、Windows `\`区切りによる`INFRA_QA`正規表現不一致、`models`/`num_ctx`未検証 | `Start-Job`タイムアウトおよび出力500行上限強制、`/`正規化後のドメイン判定、`models`/`num_ctx`必須検証追加 | 2026-12-01<br>(ローカル27B・実機検証) | **PASS** |
 | **Medium** | 2026-12-01<br>(運用最適化 DEFECT-INFRA-06) | `run_funnel_audit.ps1`, `run_kintai_pipeline.ps1`, `qa_profile_loader.ps1` | 低リスクファイル単独送信によるレイテンシ増大、キャッシュキーの契約/設定変更未反映、手動`ThinkLevel`指定依存 | Stage 1マニフェスト1対1検証付きバッチ選別、プロフィール/エンジンハッシュ入りキャッシュキー、`Resolve-AutoThinkLevel`導入 | 2026-12-01<br>(スモーク・決定論的ゲート) | **PASS** |
 | **High** | 2026-12-02<br>(QAパイプライン交差是正 QA-01~08) | `run_kintai_pipeline.ps1`, `run_local_multi_audit.ps1`, `run_funnel_audit.ps1`, `verify_sanitization.ps1`, `build.gradle`, `call_ai.ps1` | Qwen/Markdown代替経路の非PASS判定漏れ、実行間プロモートリスト共有、Stage 4前キャッシュ確定、`GIT_INDEX_FILE`削除、ID単位完了状態不整合 | 非PASS判定の完全捕捉、実行固有パス分離とArtifact所有権検証、Stage 4後キャッシュ確定、インデックス環境変数保持、ID単位整合性検証、`MaxTokens=32768`化 | 2026-12-02<br>(決定論的ゲート・Qwen 27B) | **PASS** |
+| **High** | 2026-12-02<br>(Day 4 Mode 2 交差是正) | `ShiftController.java`, `ShiftService.java`, `ShiftMapper.xml`, `calendar.html`, `MySQLConcurrencyTest.java` | FullCalendar DTO/CSRF不整合、`storeId`未送信403、時刻パース500、日跨ぎ重複漏れ、法定休憩検証欠落、`split(";")` SQL構文失敗 | セッション主導認可・`X-XSRF-TOKEN`送信・`CalendarEventDto`整合、時刻・休憩法定検証、日跨ぎ重複判定、`ScriptUtils`導入、`ShiftServiceTest`拡充 | 2026-12-02<br>(Mode 2 Qwen/Claude/Antigravity) | **PASS** |
 
 ---
 
@@ -245,6 +246,8 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **26** | 2026-12-02 13:37 | QA是正後 修正差分スライス監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 25.20s | 9,912 | 798 | 48.5 tps | **PASS (検証完了)** | `(local-archive: 20261202_043651_e6b4ab54)` |
 | **27** | 2026-12-02 13:45 | スキーマ契約ゲート追加後 決定論的検証 | Gradle 9.8.1 / JUnit 5 / Schema Contract Gate (10/10) | 78.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (9 tasks)` |
 | **28** | 2026-12-02 13:46 | 再発防止4装置 実装差分スライス監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 35.51s | 14,520 | 1,310 | 47.3 tps | **PASS (P0/P1 0件)** | `(local-archive: 20261202_044620_e8453cc1)` |
+| **29** | 2026-12-02 14:10 | Day 4 シフトE2E バンドル事前/事後監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 98.83s | 9,806 | 4,360 | 48.0 tps | **PASS (6件解消)** | `(local-archive: 20261202_050912_2f7fa470)` |
+| **30** | 2026-12-02 15:22 | Day 4 Mode 2 統合検証パイプライン | Gradle / Qwen 27B / Claude Sonnet 5.5 / Antigravity | 50.46s / 32.27s | — | — | — | **PASS** | `audit/runs/20261202_152046_kintai_master_ad7c50c2` |
 
 ---
 

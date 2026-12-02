@@ -23,6 +23,10 @@ param(
     [string]$ProjectRoot = "",
 
     [Parameter(Mandatory = $false)]
+    [ValidateSet("Audit", "Implement")]
+    [string]$Mode = "Audit",
+
+    [Parameter(Mandatory = $false)]
     [switch]$VerboseOutput = $false
 )
 
@@ -42,6 +46,7 @@ if (-not $ProjectRoot) {
 $forward = @{
     TimeoutSeconds = $TimeoutSeconds
     ProjectRoot    = $ProjectRoot
+    Mode           = $Mode
 }
 if ($Prompt) { $forward['Prompt'] = $Prompt }
 if ($PromptFile) { $forward['PromptFile'] = $PromptFile }

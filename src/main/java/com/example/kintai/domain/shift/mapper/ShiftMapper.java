@@ -19,13 +19,16 @@ public interface ShiftMapper {
 
     ShiftDto findById(@Param("shiftId") Long shiftId);
 
+    Long findStoreIdByStoreStaffId(@Param("storeStaffId") Long storeStaffId);
+
+    String findStatusForUpdate(@Param("shiftId") Long shiftId);
+
     int insertShift(ShiftDto shift);
 
     int updateShiftConfirm(ShiftDto shift);
 
     boolean existsOverlapShift(
             @Param("storeStaffId") Long storeStaffId,
-            @Param("workDate") LocalDate workDate,
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime,
             @Param("excludeShiftId") Long excludeShiftId

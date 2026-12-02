@@ -63,7 +63,7 @@ public class ShiftApiController {
         if (!userDetails.getStoreId().equals(requestDto.getStoreId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "所属外店舗へのシフト申請は禁止されています。");
         }
-        Long shiftId = shiftService.requestShift(requestDto);
+        Long shiftId = shiftService.requestShift(requestDto, userDetails.getStoreId(), userDetails.getStoreStaffId());
         return ResponseEntity.ok(ApiResponse.ok("希望シフトが登録されました。", shiftId));
     }
 

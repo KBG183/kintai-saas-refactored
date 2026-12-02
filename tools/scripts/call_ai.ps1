@@ -2,42 +2,11 @@
 .SYNOPSIS
     Thin Adapter Wrapper -> Shared Quality Engine (call_ai.ps1)
 #>
-[CmdletBinding()]
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $true)]
     [ValidateSet("Codex", "Claude", "Qwen")]
     [string]$Provider,
-
-    [Parameter(Mandatory = $false)]
-    [string]$Prompt,
-
-    [Parameter(Mandatory = $false)]
-    [string]$PromptFile,
-
-    [Parameter(Mandatory = $false)]
-    [string]$ContextFile,
-
-    [Parameter(Mandatory = $false)]
-    [string]$Model = "",
-
-    [Parameter(Mandatory = $false)]
-    [string]$SystemPrompt = "",
-
-    [Parameter(Mandatory = $false)]
-    [ValidateSet("off", "low", "medium", "xhigh")]
-    [string]$ThinkLevel = "off",
-
-    [Parameter(Mandatory = $false)]
-    [int]$MaxTokens = 32768,
-
-    [Parameter(Mandatory = $false)]
-    [int]$TimeoutSeconds = 180,
-
-    [Parameter(Mandatory = $false)]
-    [int]$NumPredict = 0,
-
-    [Parameter(Mandatory = $false)]
-    [switch]$AutoCtx,
 
     [Parameter(Mandatory = $false)]
     [string]$FormatJsonSchema = "",
@@ -46,34 +15,21 @@ param(
     [string]$ProjectRoot = "",
 
     [Parameter(Mandatory = $false)]
-    [string]$EndpointUrl = "",
-
-    [Parameter(Mandatory = $false)]
-    [string]$AdapterScript = "",
-
-    [Parameter(Mandatory = $false)]
-    [string]$StructuredOutputPath = "",
-
-    [Parameter(Mandatory = $false)]
-    [double]$MaxCostUsd = 0,
-
-    [Parameter(Mandatory = $false)]
     [bool]$RequireJson = $true,
 
+    # Legacy wrapper-only options absorbed for backward compatibility
     [Parameter(Mandatory = $false)]
-    [int]$NumCtx = 32768,
+    [ValidateSet("off", "low", "medium", "xhigh")]
+    [string]$ThinkLevel = "off",
 
     [Parameter(Mandatory = $false)]
-    [switch]$ExplicitApproval,
+    [int]$NumPredict = 0,
 
     [Parameter(Mandatory = $false)]
-    [int]$MaxPromptChars = 240000,
+    [switch]$AutoCtx,
 
-    [Parameter(Mandatory = $false)]
-    [string]$ReplayFromFile = "",
-
-    [Parameter(Mandatory = $false)]
-    [switch]$Quiet
+    [Parameter(ValueFromRemainingArguments = $true)]
+    [object[]]$RemainingArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -100,26 +56,42 @@ $effectiveRequireJson = if ($PSBoundParameters.ContainsKey('RequireJson')) {
 }
 
 $forward = @{
-    Provider       = $Provider
-    MaxTokens      = $MaxTokens
-    TimeoutSeconds = $TimeoutSeconds
-    ProjectRoot    = $ProjectRoot
-    RequireJson    = $effectiveRequireJson
-    NumCtx         = $NumCtx
+    Provider    = $Provider
+    ProjectRoot = $ProjectRoot
+    RequireJson = $effectiveRequireJson
 }
-if ($PSBoundParameters.ContainsKey('Prompt')) { $forward['Prompt'] = $Prompt }
-if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
-if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
-if ($Model) { $forward['Model'] = $Model }
-if ($SystemPrompt) { $forward['SystemPrompt'] = $SystemPrompt }
-if ($EndpointUrl) { $forward['EndpointUrl'] = $EndpointUrl }
-if ($AdapterScript) { $forward['AdapterScript'] = $AdapterScript }
-if ($StructuredOutputPath) { $forward['StructuredOutputPath'] = $StructuredOutputPath }
-if ($MaxCostUsd -gt 0) { $forward['MaxCostUsd'] = $MaxCostUsd }
-if ($ExplicitApproval) { $forward['ExplicitApproval'] = $true }
-if ($PSBoundParameters.ContainsKey('MaxPromptChars')) { $forward['MaxPromptChars'] = $MaxPromptChars }
-if ($ReplayFromFile) { $forward['ReplayFromFile'] = $ReplayFromFile }
-if ($Quiet) { $forward['Quiet'] = $true }
+
+$sharedParams = (Get-Command -Name $sharedScript).Parameters
+for ($i = 0; $i -lt $RemainingArgs.Count; $i++) {
+    $token = [string]$RemainingArgs[$i]
+    if ($token -match '^-([A-Za-z0-9_]+)(?::(.*))?$') {
+        $paramName = $Matches[1]
+        $inlineVal = $Matches[2]
+        if (-not $sharedParams.ContainsKey($paramName)) {
+            throw "UNKNOWN_ENGINE_PARAMETER: -$paramName"
+        }
+        $meta = $sharedParams[$paramName]
+        if ($meta.SwitchParameter) {
+            if ($null -ne $inlineVal -and $inlineVal -ne '') {
+                $forward[$paramName] = ($inlineVal -notmatch '^(?i:false|\$false|0)$')
+            } else {
+                $forward[$paramName] = $true
+            }
+        } else {
+            if ($null -ne $inlineVal -and $inlineVal -ne '') {
+                $forward[$paramName] = $inlineVal
+            } else {
+                if ($i + 1 -ge $RemainingArgs.Count) {
+                    throw "MISSING_PARAMETER_VALUE: -$paramName"
+                }
+                $i++
+                $forward[$paramName] = $RemainingArgs[$i]
+            }
+        }
+    } else {
+        throw "UNEXPECTED_POSITIONAL_ARGUMENT: $token"
+    }
+}
 
 & $sharedScript @forward
 exit $LASTEXITCODE

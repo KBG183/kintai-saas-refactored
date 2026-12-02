@@ -92,19 +92,23 @@
         SELECT COUNT(*) &gt; 0
         FROM shift_schedule
         WHERE store_staff_id = #{storeStaffId}
-          AND work_date = #{workDate}
           AND status != 'REJECTED'
           <if test="excludeShiftId != null">
               AND shift_id != #{excludeShiftId}
           </if>
-          AND (
-              (confirmed_start_at IS NOT NULL AND confirmed_start_at &lt; #{endTime} AND confirmed_end_at &gt; #{startTime})
-              OR
-              (confirmed_start_at IS NULL AND requested_start_at &lt; #{endTime} AND requested_end_at &gt; #{startTime})
-          )
+          AND COALESCE(confirmed_start_at, requested_start_at) &lt; #{endTime}
+          AND COALESCE(confirmed_end_at, requested_end_at) &gt; #{startTime}
     </select>
 
-    <select id="lockStoreStaffForUpdate">
+    <select id="findStoreIdByStoreStaffId" resultType="java.lang.Long">
+        SELECT store_id FROM store_staff WHERE store_staff_id = #{storeStaffId}
+    </select>
+
+    <select id="findStatusForUpdate" resultType="java.lang.String">
+        SELECT status FROM shift_schedule WHERE shift_id = #{shiftId} FOR UPDATE
+    </select>
+
+    <select id="lockStoreStaffForUpdate" resultType="java.lang.Long">
         SELECT store_staff_id
         FROM store_staff
         WHERE store_staff_id = #{storeStaffId}

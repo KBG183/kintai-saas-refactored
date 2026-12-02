@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 @Service
@@ -39,13 +40,22 @@ public class ShiftService {
      * スタッフによる希望シフト提出
      */
     @Transactional
-    public Long requestShift(ShiftRequestDto requestDto) {
-        // 排他制御: 悲観的ロックによる直列化
-        shiftMapper.lockStoreStaffForUpdate(requestDto.getStoreStaffId());
+    public Long requestShift(ShiftRequestDto requestDto, Long callerStoreId, Long callerStoreStaffId) {
+        if (requestDto == null) {
+            throw new IllegalArgumentException("希望シフトを指定してください。");
+        }
+        if (callerStoreId == null || callerStoreStaffId == null
+                || !callerStoreId.equals(requestDto.getStoreId())
+                || !callerStoreStaffId.equals(requestDto.getStoreStaffId())) {
+            throw new org.springframework.security.access.AccessDeniedException("申請者の店舗またはスタッフ情報が一致しません。");
+        }
+        if (requestDto.getWorkDate() == null) {
+            throw new IllegalArgumentException("店舗、スタッフ、勤務日を指定してください。");
+        }
 
         LocalDate workDate = requestDto.getWorkDate();
-        LocalTime startLocalTime = LocalTime.parse(requestDto.getRequestedStartTime());
-        LocalTime endLocalTime = LocalTime.parse(requestDto.getRequestedEndTime());
+        LocalTime startLocalTime = parseRequestTime(requestDto.getRequestedStartTime());
+        parseRequestTime(requestDto.getRequestedEndTime());
 
         LocalDateTime startAt = LocalDateTime.of(workDate, startLocalTime);
         LocalDateTime endAt = TimeUtils.resolveEndDateTime(workDate, requestDto.getRequestedStartTime(), requestDto.getRequestedEndTime());
@@ -55,8 +65,13 @@ public class ShiftService {
             throw new IllegalArgumentException("1回のシフト時間は最大16時間以内である必要があります。");
         }
 
+        shiftMapper.lockStoreStaffForUpdate(requestDto.getStoreStaffId());
+        Long actualStoreId = shiftMapper.findStoreIdByStoreStaffId(requestDto.getStoreStaffId());
+        if (actualStoreId == null || !actualStoreId.equals(requestDto.getStoreId())) {
+            throw new org.springframework.security.access.AccessDeniedException("所属店舗とスタッフ情報が一致しません。");
+        }
         // 重複シフト検証
-        if (shiftMapper.existsOverlapShift(requestDto.getStoreStaffId(), workDate, startAt, endAt, null)) {
+        if (shiftMapper.existsOverlapShift(requestDto.getStoreStaffId(), startAt, endAt, null)) {
             throw new IllegalStateException("指定された時間帯に既に別のシフトが存在します。");
         }
 
@@ -72,6 +87,17 @@ public class ShiftService {
 
         shiftMapper.insertShift(shift);
         return shift.getShiftId();
+    }
+
+    private static LocalTime parseRequestTime(String value) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("時刻の形式が不正です。(HH:mm)");
+        }
+        try {
+            return LocalTime.parse(value);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("時刻の形式が不正です。(HH:mm)", ex);
+        }
     }
 
     /**
@@ -90,9 +116,21 @@ public class ShiftService {
 
         // 排他制御: シフト確定の競合を防止する悲観的ロック (store_staff 単位直列化)
         shiftMapper.lockStoreStaffForUpdate(existing.getStoreStaffId());
+        String status = shiftMapper.findStatusForUpdate(shiftId);
+        if (status == null) {
+            throw new IllegalArgumentException("存在しないシフトです。(ID: " + shiftId + ")");
+        }
+        if ("CONFIRMED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+            throw new IllegalStateException("既に処理済みのシフトです。(Status: " + status + ")");
+        }
 
+        if (confirmDto == null) {
+            throw new IllegalArgumentException("確定シフト情報を指定してください。");
+        }
         LocalDate workDate = existing.getWorkDate();
-        LocalDateTime confirmedStartAt = LocalDateTime.of(workDate, LocalTime.parse(confirmDto.getConfirmedStartTime()));
+        LocalTime confirmedStartTime = parseRequestTime(confirmDto.getConfirmedStartTime());
+        parseRequestTime(confirmDto.getConfirmedEndTime());
+        LocalDateTime confirmedStartAt = LocalDateTime.of(workDate, confirmedStartTime);
         LocalDateTime confirmedEndAt = TimeUtils.resolveEndDateTime(workDate, confirmDto.getConfirmedStartTime(), confirmDto.getConfirmedEndTime());
 
         // 16時間超過検証
@@ -101,14 +139,19 @@ public class ShiftService {
         }
 
         // 重複シフト検証（自身を除く）
-        if (shiftMapper.existsOverlapShift(existing.getStoreStaffId(), workDate, confirmedStartAt, confirmedEndAt, shiftId)) {
+        if (shiftMapper.existsOverlapShift(existing.getStoreStaffId(), confirmedStartAt, confirmedEndAt, shiftId)) {
             throw new IllegalStateException("指定された確定時間帯に他のシフトと重複が発生します。");
         }
 
         // 日本労働基準法第34条に基づく休憩時間計算 (6時間超45分、8時間超60分)
+        long grossMinutes = Duration.between(confirmedStartAt, confirmedEndAt).toMinutes();
+        int minLegalBreak = calculateRecommendedBreakMinutes(confirmedStartAt, confirmedEndAt);
         int plannedBreak = (confirmDto.getPlannedBreakMinutes() != null)
                 ? confirmDto.getPlannedBreakMinutes()
-                : calculateRecommendedBreakMinutes(confirmedStartAt, confirmedEndAt);
+                : minLegalBreak;
+        if (plannedBreak < 0 || plannedBreak >= grossMinutes || plannedBreak < minLegalBreak) {
+            throw new IllegalArgumentException("休憩時間は法定基準(" + minLegalBreak + "分以上)かつ拘束時間未満で指定してください。");
+        }
 
         existing.setConfirmedStartAt(confirmedStartAt);
         existing.setConfirmedEndAt(confirmedEndAt);
