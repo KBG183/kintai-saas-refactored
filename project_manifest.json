@@ -13,9 +13,20 @@
   "risk_routing": {
     "high_risk_patterns": [
       "*Service.java",
-      "*Calculator.java",
+      "*ServiceImpl.java",
+      "*Controller*.java",
+      "*Calculator*.java",
+      "*Mapper.java",
       "*Mapper.xml",
       "*.sql",
+      "*Payroll*",
+      "*Salary*",
+      "*Wage*",
+      "*Labor*",
+      "*Overtime*",
+      "*Leave*",
+      "*Shift*",
+      "*Attendance*",
       "*SecurityConfig*.java",
       "src/main/resources/application*.yml",
       "src/main/resources/application*.properties",
@@ -27,17 +38,17 @@
     {
       "id": "labor_law_37",
       "prompt_path": "tools/prompts/audit_labor_law_37.md",
-      "target_patterns": ["*Payroll*", "*Salary*", "*Wage*", "*Labor*", "*Calculator*"]
+      "target_patterns": ["*Payroll*", "*Salary*", "*Wage*", "*Labor*", "*Calculator*", "*Overtime*", "*Leave*"]
     },
     {
       "id": "concurrency_lock",
       "prompt_path": "tools/prompts/audit_concurrency_lock.md",
-      "target_patterns": ["*Shift*", "*Mapper.xml", "*.sql"]
+      "target_patterns": ["*Shift*", "*Attendance*", "*Mapper.xml", "*Mapper.java", "*.sql"]
     },
     {
       "id": "idor_security",
       "prompt_path": "tools/prompts/audit_idor_security.md",
-      "target_patterns": ["*Controller*.java", "*Attendance*", "*SecurityConfig*", "src/main/resources/application*"]
+      "target_patterns": ["*Controller*.java", "*Attendance*", "*Shift*", "*SecurityConfig*", "src/main/resources/application*"]
     }
   ],
   "sanitization": {
