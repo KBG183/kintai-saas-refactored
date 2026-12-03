@@ -30,3 +30,4 @@ Trace each changed transaction from its caller through the service method, MyBat
 - Queries inside tiny fixed-size constant loops (e.g., 4 punch types, 7 weekdays).
 - Read-only `SELECT` paths under `@Transactional(readOnly = true)` without `FOR UPDATE`.
 - Intentional `REQUIRES_NEW` used strictly for immutable audit logging.
+- Pre-lock read (`findById` / `findByIds`) used solely to resolve `store_staff_id` for acquiring the parent `store_staff` lock (`lockStoreStaffForUpdate` / `lockStoreStaffsByIdsForUpdate`), **provided that** the method immediately acquires `FOR UPDATE` on the child rows (`findByIdForUpdate` / `findShiftsByIdsForUpdate`) and re-verifies `store_id`, `store_staff_id` equality (`existing.getStoreStaffId().equals(locked.getStoreStaffId())`), and entity state (`PENDING`) **after** locking. (Still flag as P0/P1 if post-lock `FOR UPDATE` re-read or `store_staff_id`/state re-verification is missing.)

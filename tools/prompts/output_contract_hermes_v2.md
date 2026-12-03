@@ -13,7 +13,8 @@
 - **Anti-Inflation Rule**: Do NOT elevate missing unit tests, style nits, or hypothetical concerns to `P0`/`P1` unless an actual defective code path is demonstrated.
 
 ## 3. Output Format (Strict)
-- Keep the response concise (under 2000 tokens). Do not write long essays or repeat full source files.
+- Keep the response concise (under 2000 tokens). Do not write long essays, repeat full source files, or reason/self-correct inside Markdown table cells (keep each cell under 2 sentences).
+- Verify all False-Positive Prevention Rules before emitting any finding; only output a FAIL table if a concrete defect remains.
 - If no defects are found, omit summaries, checklists, and tables; output `VERDICT: PASS` followed by a single fenced ```json block:
 ```json
 {"verdict":"PASS","findings":[]}
