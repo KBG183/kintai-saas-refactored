@@ -254,7 +254,20 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **32** | 2026-12-02 17:23 | GitHub Actions リモートCI最終検証 | `CI Quality Gate` / `Engine CI` (Ubuntu `pwsh`) | 2m11s / 2m13s | — | — | — | **PASS** | `Run 46840762535 / 46840688469` |
 | **33** | 2026-12-03 14:00 | Day 5 事前敵対的バンドル監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 210.85s | 7,288 | 8,392 | 40.7 tps | **PASS (事前3件解消)** | `(local-archive: day5_pre_audit_bundle)` |
 | **34** | 2026-12-03 14:20 | Day 5 決定論的品質ゲート全数通過 | Gradle 9.8.1 / JUnit 5 / Sanitization (138/138) | 71.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (9 tasks)` |
-| **35** | 2026-12-03 14:22 | Day 5 Mode 2 検証パイプライン | Gradle / Qwen 27B / Claude Sonnet 5.5 / Antigravity | — | — | — | — | **PASS (L0/L1 PASS, L2 5件解消・3件WAIVED)** | `audit/runs/20261203_052225_5260_7d49f093` |
+| **35** | 2026-12-03 14:22 | Day 5 Mode 2 ローカル検証 | Gradle / Qwen 27B | — | — | — | — | **PASS (L1_LOCAL_ONLY)** | `audit/runs/20261203_052225_5260_7d49f093` |
+
+### Day 5 指摘キューの実行履歴
+
+`audit/finding_queue.json` の Day 5 の `source_run_id` は6件（指摘14件）。実行時の判定は個別の `audit/runs/<run_id>/receipt.json` に基づく。表35の L1 PASS と、最も新しいキュー起点実行（14:42 JST）の L1 FAIL を記録する。
+
+| Run ID | Stage | Verdict | Queue items |
+|---|---|---|---:|
+| `20261203_050418_12660_55eeff3d` | L4_QUEUE_LOCKED | FAIL | 3 |
+| `20261203_050921_2568_38fb3afb` | L4_QUEUE_LOCKED | FAIL | 2 |
+| `20261203_051208_19240_13cf6f5e` | L4_QUEUE_LOCKED | FAIL | 3 |
+| `20261203_051706_2984_802040cf` | L4_QUEUE_LOCKED | FAIL | 2 |
+| `20261203_052026_27180_36aa24b8` | L4_QUEUE_LOCKED | FAIL | 3 |
+| `20261203_054231_29256_12bc8a38` | L1_LOCAL_ONLY | FAIL | 1 |
 
 ---
 

@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ShiftServiceTest {
@@ -363,6 +364,33 @@ class ShiftServiceTest {
 
         assertThatThrownBy(() -> requestService.rejectShift(100L, null, 2L))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void ownerMemoRejectsMoreThan255CharactersInAllProcessingPaths() {
+        String oversized = "a".repeat(256);
+        ShiftBatchConfirmItemDto item = batchItem(100L);
+        item.setOwnerMemo(oversized);
+
+        assertThatThrownBy(() -> requestService.confirmShift(100L, item, 2L))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("255");
+        assertThatThrownBy(() -> requestService.batchConfirmShifts(batch(item), 2L))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("255");
+        assertThatThrownBy(() -> requestService.rejectShift(100L, oversized, 2L))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("255");
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void rejectShiftAccepts255UnicodeCodePoints() {
+        String memo = (new String(Character.toChars(0x1F600))).repeat(255);
+        when(mapper.findById(100L)).thenReturn(submittedShift(100L, 7L));
+        when(mapper.findByIdForUpdate(100L, 2L)).thenReturn(submittedShift(100L, 7L));
+        when(mapper.updateShiftReject(100L, 2L, memo)).thenReturn(1);
+
+        requestService.rejectShift(100L, memo, 2L);
+
+        verify(mapper).updateShiftReject(100L, 2L, memo);
     }
 
     @Test

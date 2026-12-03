@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
 public class ShiftService {
 
     private static final int MAX_BATCH_CONFIRM_SIZE = 100;
+    private static final int MAX_OWNER_MEMO_LENGTH = 255;
     private static final DateTimeFormatter SHIFT_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final ShiftMapper shiftMapper;
@@ -119,10 +120,11 @@ public class ShiftService {
     // スタッフのロック待機中に確定した変更を重複検証に反映する。
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void confirmShift(Long shiftId, ShiftConfirmDto confirmDto, Long callerStoreId) {
-        ShiftDto existing = lockShiftForProcessing(shiftId, callerStoreId);
         if (confirmDto == null) {
             throw new IllegalArgumentException("確定シフト情報を指定してください。");
         }
+        validateOwnerMemo(confirmDto.getOwnerMemo());
+        ShiftDto existing = lockShiftForProcessing(shiftId, callerStoreId);
         validateAndConfirmSingleShift(shiftId, existing, confirmDto, confirmDto.getConfirmedStartTime(),
                 confirmDto.getConfirmedEndTime());
     }
@@ -143,6 +145,7 @@ public class ShiftService {
             if (item == null || item.getShiftId() == null || !uniqueShiftIds.add(item.getShiftId())) {
                 throw new IllegalArgumentException("重複のないシフトIDを指定してください。");
             }
+            validateOwnerMemo(item.getOwnerMemo());
         }
         List<Long> shiftIds = uniqueShiftIds.stream().sorted().toList();
         Map<Long, ShiftDto> existingShifts = indexByShiftId(shiftMapper.findByIds(shiftIds, callerStoreId));
@@ -177,10 +180,17 @@ public class ShiftService {
 
     @Transactional
     public void rejectShift(Long shiftId, String ownerMemo, Long callerStoreId) {
+        validateOwnerMemo(ownerMemo);
         lockShiftForProcessing(shiftId, callerStoreId);
         int updated = shiftMapper.updateShiftReject(shiftId, callerStoreId, ownerMemo);
         if (updated != 1) {
             throw new IllegalStateException("シフトの却下更新に失敗しました。(ID: " + shiftId + ")");
+        }
+    }
+
+    private static void validateOwnerMemo(String ownerMemo) {
+        if (ownerMemo != null && ownerMemo.codePointCount(0, ownerMemo.length()) > MAX_OWNER_MEMO_LENGTH) {
+            throw new IllegalArgumentException("管理者メモは255文字以内で入力してください。");
         }
     }
 
