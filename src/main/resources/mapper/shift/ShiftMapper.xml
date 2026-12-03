@@ -23,8 +23,10 @@
         JOIN store_staff ss ON s.store_staff_id = ss.store_staff_id
         JOIN member m ON ss.member_id = m.member_id
         WHERE s.store_id = #{storeId}
-          AND s.work_date &gt;= #{startDate}
+          AND s.work_date &gt;= DATE_SUB(#{startDate}, INTERVAL 1 DAY)
           AND s.work_date &lt; #{endDate}
+          AND COALESCE(s.confirmed_end_at, s.requested_end_at) &gt; #{startDate}
+          AND COALESCE(s.confirmed_start_at, s.requested_start_at) &lt; #{endDate}
         ORDER BY s.work_date ASC, COALESCE(s.confirmed_start_at, s.requested_start_at) ASC
     </select>
 
@@ -47,6 +49,41 @@
         JOIN store_staff ss ON s.store_staff_id = ss.store_staff_id
         JOIN member m ON ss.member_id = m.member_id
         WHERE s.shift_id = #{shiftId}
+    </select>
+
+    <sql id="shiftProcessingColumns">
+        shift_id, store_id, store_staff_id, work_date, requested_start_at, requested_end_at,
+        confirmed_start_at, confirmed_end_at, planned_break_minutes, status, staff_memo, owner_memo
+    </sql>
+
+    <select id="findByIdForUpdate" resultType="com.example.kintai.domain.shift.dto.ShiftDto">
+        SELECT <include refid="shiftProcessingColumns"/>
+        FROM shift_schedule
+        WHERE shift_id = #{shiftId}
+          AND store_id = #{storeId}
+        FOR UPDATE
+    </select>
+
+    <select id="findByIds" resultType="com.example.kintai.domain.shift.dto.ShiftDto">
+        SELECT <include refid="shiftProcessingColumns"/>
+        FROM shift_schedule
+        WHERE store_id = #{storeId}
+          AND shift_id IN
+        <foreach collection="shiftIds" item="shiftId" open="(" separator="," close=")">
+            #{shiftId}
+        </foreach>
+    </select>
+
+    <select id="findShiftsByIdsForUpdate" resultType="com.example.kintai.domain.shift.dto.ShiftDto">
+        SELECT <include refid="shiftProcessingColumns"/>
+        FROM shift_schedule
+        WHERE store_id = #{storeId}
+          AND shift_id IN
+        <foreach collection="shiftIds" item="shiftId" open="(" separator="," close=")">
+            #{shiftId}
+        </foreach>
+        ORDER BY shift_id ASC
+        FOR UPDATE
     </select>
 
     <insert id="insertShift" useGeneratedKeys="true" keyProperty="shiftId">
@@ -86,6 +123,16 @@
             owner_memo = #{ownerMemo},
             updated_at = CURRENT_TIMESTAMP
         WHERE shift_id = #{shiftId}
+          AND store_id = #{storeId}
+    </update>
+
+    <update id="updateShiftReject">
+        UPDATE shift_schedule
+        SET status = 'REJECTED',
+            owner_memo = #{ownerMemo},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE shift_id = #{shiftId}
+          AND store_id = #{storeId}
     </update>
 
     <select id="existsOverlapShift" resultType="boolean">
@@ -104,14 +151,22 @@
         SELECT store_id FROM store_staff WHERE store_staff_id = #{storeStaffId}
     </select>
 
-    <select id="findStatusForUpdate" resultType="java.lang.String">
-        SELECT status FROM shift_schedule WHERE shift_id = #{shiftId} FOR UPDATE
-    </select>
-
     <select id="lockStoreStaffForUpdate" resultType="java.lang.Long">
         SELECT store_staff_id
         FROM store_staff
         WHERE store_staff_id = #{storeStaffId}
+        FOR UPDATE
+    </select>
+
+    <select id="lockStoreStaffsByIdsForUpdate" resultType="java.lang.Long">
+        SELECT store_staff_id
+        FROM store_staff
+        WHERE store_id = #{storeId}
+          AND store_staff_id IN
+        <foreach collection="storeStaffIds" item="storeStaffId" open="(" separator="," close=")">
+            #{storeStaffId}
+        </foreach>
+        ORDER BY store_staff_id ASC
         FOR UPDATE
     </select>
 

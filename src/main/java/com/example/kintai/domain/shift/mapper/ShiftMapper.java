@@ -19,13 +19,29 @@ public interface ShiftMapper {
 
     ShiftDto findById(@Param("shiftId") Long shiftId);
 
-    Long findStoreIdByStoreStaffId(@Param("storeStaffId") Long storeStaffId);
+    ShiftDto findByIdForUpdate(@Param("shiftId") Long shiftId, @Param("storeId") Long storeId);
 
-    String findStatusForUpdate(@Param("shiftId") Long shiftId);
+    List<ShiftDto> findByIds(
+            @Param("shiftIds") List<Long> shiftIds,
+            @Param("storeId") Long storeId
+    );
+
+    List<ShiftDto> findShiftsByIdsForUpdate(
+            @Param("shiftIds") List<Long> shiftIds,
+            @Param("storeId") Long storeId
+    );
+
+    Long findStoreIdByStoreStaffId(@Param("storeStaffId") Long storeStaffId);
 
     int insertShift(ShiftDto shift);
 
     int updateShiftConfirm(ShiftDto shift);
+
+    int updateShiftReject(
+            @Param("shiftId") Long shiftId,
+            @Param("storeId") Long storeId,
+            @Param("ownerMemo") String ownerMemo
+    );
 
     boolean existsOverlapShift(
             @Param("storeStaffId") Long storeStaffId,
@@ -36,4 +52,9 @@ public interface ShiftMapper {
 
     // 排他制御: 同時更新防止のための悲観的ロック (SELECT ... FOR UPDATE)
     void lockStoreStaffForUpdate(@Param("storeStaffId") Long storeStaffId);
+
+    List<Long> lockStoreStaffsByIdsForUpdate(
+            @Param("storeStaffIds") List<Long> storeStaffIds,
+            @Param("storeId") Long storeId
+    );
 }

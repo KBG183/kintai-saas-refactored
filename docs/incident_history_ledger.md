@@ -58,3 +58,55 @@
   - `./gradlew verifyDocumentParity`: PASS (`BUILD SUCCESSFUL`)
   - `./gradlew check`: 全7タスク正常通過（`verifyDocumentParity`, `verifyZeroKorean`, `verifyMyBatisSqlSafety`, JUnit 5 36テスト全数通過）
 - **ステータス**: `RESOLVED / DETERMINISTIC_GATE_ESTABLISHED`
+
+---
+
+### 2026-11-30 — INCIDENT-KT-05 — 共通検証エンジン2層分離・衛生ゲート12大欠陥および2-Track遮断の導入
+- **障害事象 (Symptoms)**:
+  1. プロジェクト固有コードと汎用検証エンジンが混在し、衛生検証ゲートにおける12大欠陥およびローカル識別子漏洩リスクが存在した。
+  2. ローカルモデル（L1）で欠陥が検出されても後続クラウドAI（L2）がそのまま起動され、不要なAPI課金および検証遅延が発生していた。
+- **根本原因 (Root Cause)**:
+  - 共通コアエンジン・`project_manifest.json` の2層分離およびL1欠陥検知時の順次回路遮断（Circuit Breaker）が未実装だったこと。
+- **解決措置 (Remediation)**:
+  1. 共通品質検証コアエンジンとプロジェクト固有マニフェストを2層分離し、衛生検証ゲートの12大欠陥を是正（コミット `10c5d26`）。
+  2. L1（ローカルQwen 27B）とL2（外部AI並行監査）を2-Track分離し、L1失敗時にクラウド呼出を即座に遮断するCircuit Breakerを実装（コミット `ac86a0f`）。
+- **ステータス**: `RESOLVED / ENGINE_SEPARATION_AND_CIRCUIT_BREAKER`
+
+---
+
+### 2026-12-01 — INCIDENT-KT-06 — AI出力途切れ・フック残骸およびプロファイル境界の是正
+- **障害事象 (Symptoms)**:
+  1. Claude呼出時に `max_tokens` 上限不足によるJSON出力途切れ（`CLAUDE_RESPONSE_TRUNCATED`）およびモデル間の出力契約不一致が発生。
+  2. `tools/hooks/pre-commit` に旧プロジェクト残骸（`VerifySRS.exe`）が残り、`tools/` 配下の静的検査漏れや自由引数・ReparsePoint経由の境界不備が存在。
+- **根本原因 (Root Cause)**:
+  - 共有AIランナーの契約・トークン上限標準化および `qa-profile.json` のプリセット制限・パス検証が未整備だったこと。
+- **解決措置 (Remediation)**:
+  1. `call_ai.ps1` / `call_claude.ps1` を `HERMES-CONTRACT-v2` JSON契約および `max_tokens=16384`（後に `32768`）へ統一。
+  2. `pre-commit` 再構築、`verifyZeroKorean` / `verifySanitization` の `tools/` 拡張、`Resolve-SafeRepoPath` によるReparsePoint遮断および `Start-Job` タイムアウト強制を実装。
+- **ステータス**: `RESOLVED / DEFECT-INFRA_01_07_FIXED`
+
+---
+
+### 2026-12-02 — INCIDENT-KT-07 — QAパイプライン非PASS捕捉漏れおよびLinux CI互換性障害
+- **障害事象 (Symptoms)**:
+  1. Qwen/Markdown代替経路の非PASS判定漏れ、実行間プロモートリスト共有、Stage 4前キャッシュ確定、ID単位完了状態の不整合が発生。
+  2. GitHub Actions（Ubuntu `pwsh`）上でBOM・PowerShellパス解決・ラッパー引数転送欠落によりCIゲートが実行不可となっていた。
+- **根本原因 (Root Cause)**:
+  - 実行単位のワークスペース分離とStage 4確定後キャッシュ化、およびクロスプラットフォーム（Windows/Linux `pwsh`）互換検証の不足。
+- **解決措置 (Remediation)**:
+  1. 実行固有パス分離、Stage 4後キャッシュ確定、`GIT_INDEX_FILE` 保持、ID単位整合性検証を実装。
+  2. `QUALITY_ENGINE_ROOT` 統一、BOM除去・`[char]` 退避、Ubuntu `pwsh` 向け `verifyPowershellGates`（4/4）および GitHub Actions（`CI Quality Gate` / `Engine CI`）のPASSを確認。
+- **ステータス**: `RESOLVED / QA_PIPELINE_CI_HARDENED`
+
+---
+
+### 2026-12-03 — INCIDENT-KT-08 — L2再実行ループによる過剰課金およびP2/非コード遮断の是正
+- **障害事象 (Symptoms)**:
+  1. Day 5検証において、L2（Claude）が毎回新規のP1/P2（`README.md` や `project_manifest.json` の正規表現誤検知を含む）を検出するたび `finding_queue.json` が `OPEN` となり、修正後の再L2実行が4回連続で発生した。
+- **根本原因 (Root Cause)**:
+  - `run_pipeline_core.ps1` がP2軽微指摘もL4ハードブロック対象に含め、かつ非FullAudit時にも `README.md` / `docs/*.md` をL2へ送信していたこと。またL2後の収束をL0+L1で完結させる規律が不足していたこと。
+- **解決措置 (Remediation)**:
+  1. `run_pipeline_core.ps1` Stage 4でスカラー文字列検証（`-is [string]`）付きホワイトリストにより `P2`/`P3`/`LOW`/`INFO` を非遮断（`l4_advisory_findings.json`）へ分離し、P0/P1・null・不正型のみFail-Closed遮断へ統一、`l4_confirmed_findings.json` の毎実行出力を保証。
+  2. Stage 1で非FullAudit時は `README.md`・`docs/*.md` のみAI対象から除外（Stage 0 L0決定論的ゲートは全ファイル維持、ガバナンス・マニフェストはAI監査対象に保持）。
+  3. `GEMINI.md` §4.1および `AGENTS.md` §1に「L2はブランチあたり1-Shot、P0/P1是正後の収束検証はL0+L1のみ」の規律を明記。
+- **ステータス**: `RESOLVED / L2_ONE_SHOT_AND_P2_ADVISORY_APPLIED`

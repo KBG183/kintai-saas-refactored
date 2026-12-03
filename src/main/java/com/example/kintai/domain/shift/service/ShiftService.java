@@ -1,24 +1,37 @@
 package com.example.kintai.domain.shift.service;
 
 import com.example.kintai.domain.shift.dto.CalendarEventDto;
+import com.example.kintai.domain.shift.dto.ShiftBatchConfirmDto;
+import com.example.kintai.domain.shift.dto.ShiftBatchConfirmDto.ShiftBatchConfirmItemDto;
 import com.example.kintai.domain.shift.dto.ShiftConfirmDto;
 import com.example.kintai.domain.shift.dto.ShiftDto;
 import com.example.kintai.domain.shift.dto.ShiftRequestDto;
 import com.example.kintai.domain.shift.mapper.ShiftMapper;
 import com.example.kintai.global.common.TimeUtils;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @Transactional(readOnly = true)
 public class ShiftService {
+
+    private static final int MAX_BATCH_CONFIRM_SIZE = 100;
+    private static final DateTimeFormatter SHIFT_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
     private final ShiftMapper shiftMapper;
 
@@ -103,35 +116,136 @@ public class ShiftService {
     /**
      * 店長によるシフト確定および法定休憩時間の検証
      */
-    @Transactional
+    // スタッフのロック待機中に確定した変更を重複検証に反映する。
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void confirmShift(Long shiftId, ShiftConfirmDto confirmDto, Long callerStoreId) {
-        ShiftDto existing = shiftMapper.findById(shiftId);
-        if (existing == null) {
-            throw new IllegalArgumentException("存在しないシフトです。(ID: " + shiftId + ")");
+        ShiftDto existing = lockShiftForProcessing(shiftId, callerStoreId);
+        if (confirmDto == null) {
+            throw new IllegalArgumentException("確定シフト情報を指定してください。");
         }
-        // IDOR防御: 呼び出し者の所属店舗とシフトの店舗が一致しない場合は拒否
-        if (callerStoreId == null || !callerStoreId.equals(existing.getStoreId())) {
-            throw new org.springframework.security.access.AccessDeniedException("他店舗のシフトは確定できません。");
+        validateAndConfirmSingleShift(shiftId, existing, confirmDto, confirmDto.getConfirmedStartTime(),
+                confirmDto.getConfirmedEndTime());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public int batchConfirmShifts(ShiftBatchConfirmDto batchDto, Long callerStoreId) {
+        requireCallerStore(callerStoreId);
+        if (batchDto == null || batchDto.getItems() == null || batchDto.getItems().isEmpty()) {
+            throw new IllegalArgumentException("確定するシフトを指定してください。");
         }
 
-        // 排他制御: シフト確定の競合を防止する悲観的ロック (store_staff 単位直列化)
+        List<ShiftBatchConfirmItemDto> items = batchDto.getItems();
+        if (items.size() > MAX_BATCH_CONFIRM_SIZE) {
+            throw new IllegalArgumentException("一括確定は最大" + MAX_BATCH_CONFIRM_SIZE + "件までです。");
+        }
+        Set<Long> uniqueShiftIds = new HashSet<>();
+        for (ShiftBatchConfirmItemDto item : items) {
+            if (item == null || item.getShiftId() == null || !uniqueShiftIds.add(item.getShiftId())) {
+                throw new IllegalArgumentException("重複のないシフトIDを指定してください。");
+            }
+        }
+        List<Long> shiftIds = uniqueShiftIds.stream().sorted().toList();
+        Map<Long, ShiftDto> existingShifts = indexByShiftId(shiftMapper.findByIds(shiftIds, callerStoreId));
+        for (Long shiftId : shiftIds) {
+            requireBatchOwnedShift(existingShifts.get(shiftId), callerStoreId);
+        }
+
+        List<Long> storeStaffIds = existingShifts.values().stream()
+                .map(ShiftDto::getStoreStaffId)
+                .distinct()
+                .sorted()
+                .toList();
+        shiftMapper.lockStoreStaffsByIdsForUpdate(storeStaffIds, callerStoreId);
+        Map<Long, ShiftDto> lockedShifts = indexByShiftId(shiftMapper.findShiftsByIdsForUpdate(shiftIds, callerStoreId));
+        for (Long shiftId : shiftIds) {
+            ShiftDto locked = requireBatchOwnedShift(lockedShifts.get(shiftId), callerStoreId);
+            if (!existingShifts.get(shiftId).getStoreStaffId().equals(locked.getStoreStaffId())) {
+                throw new IllegalStateException("シフトの担当スタッフが変更されました。");
+            }
+            requirePendingStatus(shiftId, locked.getStatus());
+        }
+
+        for (ShiftBatchConfirmItemDto item : items) {
+            Long shiftId = item.getShiftId();
+            ShiftDto locked = lockedShifts.get(shiftId);
+            String start = resolveBatchTime(item.getConfirmedStartTime(), locked.getRequestedStartAt());
+            String end = resolveBatchTime(item.getConfirmedEndTime(), locked.getRequestedEndAt());
+            validateAndConfirmSingleShift(shiftId, locked, item, start, end);
+        }
+        return items.size();
+    }
+
+    @Transactional
+    public void rejectShift(Long shiftId, String ownerMemo, Long callerStoreId) {
+        lockShiftForProcessing(shiftId, callerStoreId);
+        int updated = shiftMapper.updateShiftReject(shiftId, callerStoreId, ownerMemo);
+        if (updated != 1) {
+            throw new IllegalStateException("シフトの却下更新に失敗しました。(ID: " + shiftId + ")");
+        }
+    }
+
+    private ShiftDto lockShiftForProcessing(Long shiftId, Long callerStoreId) {
+        requireCallerStore(callerStoreId);
+        ShiftDto existing = requireOwnedShift(shiftMapper.findById(shiftId), shiftId, callerStoreId);
         shiftMapper.lockStoreStaffForUpdate(existing.getStoreStaffId());
-        String status = shiftMapper.findStatusForUpdate(shiftId);
+        ShiftDto locked = shiftMapper.findByIdForUpdate(shiftId, callerStoreId);
+        if (locked == null || !callerStoreId.equals(locked.getStoreId())) {
+            throw new IllegalArgumentException("存在しないシフトです。(ID: " + shiftId + ")");
+        }
+        if (!existing.getStoreStaffId().equals(locked.getStoreStaffId())) {
+            throw new IllegalStateException("シフトの担当スタッフが変更されました。");
+        }
+        requirePendingStatus(shiftId, locked.getStatus());
+        return locked;
+    }
+
+    private static void requireCallerStore(Long callerStoreId) {
+        if (callerStoreId == null) {
+            throw new AccessDeniedException("所属店舗を確認できません。");
+        }
+    }
+
+    private static ShiftDto requireOwnedShift(ShiftDto shift, Long shiftId, Long callerStoreId) {
+        if (shift == null) {
+            throw new IllegalArgumentException("存在しないシフトです。(ID: " + shiftId + ")");
+        }
+        if (!callerStoreId.equals(shift.getStoreId())) {
+            throw new AccessDeniedException("他店舗のシフトは処理できません。");
+        }
+        return shift;
+    }
+
+    private static ShiftDto requireBatchOwnedShift(ShiftDto shift, Long callerStoreId) {
+        if (shift == null || !callerStoreId.equals(shift.getStoreId())) {
+            throw new AccessDeniedException("対象シフトが存在しないか、処理権限がありません。");
+        }
+        return shift;
+    }
+
+    private static void requirePendingStatus(Long shiftId, String status) {
         if (status == null) {
             throw new IllegalArgumentException("存在しないシフトです。(ID: " + shiftId + ")");
         }
         if ("CONFIRMED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
             throw new IllegalStateException("既に処理済みのシフトです。(Status: " + status + ")");
         }
+    }
 
-        if (confirmDto == null) {
-            throw new IllegalArgumentException("確定シフト情報を指定してください。");
-        }
+    private static Map<Long, ShiftDto> indexByShiftId(List<ShiftDto> shifts) {
+        return shifts.stream().collect(Collectors.toMap(ShiftDto::getShiftId, Function.identity()));
+    }
+
+    private static String resolveBatchTime(String confirmedTime, LocalDateTime requestedAt) {
+        return confirmedTime == null && requestedAt != null ? requestedAt.format(SHIFT_TIME_FORMAT) : confirmedTime;
+    }
+
+    private void validateAndConfirmSingleShift(Long shiftId, ShiftDto existing, ShiftConfirmDto confirmDto,
+                                               String startTime, String endTime) {
         LocalDate workDate = existing.getWorkDate();
-        LocalTime confirmedStartTime = parseRequestTime(confirmDto.getConfirmedStartTime());
-        parseRequestTime(confirmDto.getConfirmedEndTime());
+        LocalTime confirmedStartTime = parseRequestTime(startTime);
+        parseRequestTime(endTime);
         LocalDateTime confirmedStartAt = LocalDateTime.of(workDate, confirmedStartTime);
-        LocalDateTime confirmedEndAt = TimeUtils.resolveEndDateTime(workDate, confirmDto.getConfirmedStartTime(), confirmDto.getConfirmedEndTime());
+        LocalDateTime confirmedEndAt = TimeUtils.resolveEndDateTime(workDate, startTime, endTime);
 
         // 16時間超過検証
         if (Duration.between(confirmedStartAt, confirmedEndAt).compareTo(Duration.ofHours(16)) > 0) {
