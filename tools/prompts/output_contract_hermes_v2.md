@@ -14,7 +14,10 @@
 
 ## 3. Output Format (Strict)
 - Keep the response concise (under 2000 tokens). Do not write long essays or repeat full source files.
-- If no defects are found, state `VERDICT: PASS` and end with `{"verdict":"PASS","findings":[]}`.
+- If no defects are found, omit summaries, checklists, and tables; output `VERDICT: PASS` followed by a single fenced ```json block:
+```json
+{"verdict":"PASS","findings":[]}
+```
 - If defects are found, output a compact Markdown findings table followed by exactly one fenced ```json ... ``` object at the end, and conclude with `VERDICT: FAIL`:
 
 | Finding ID | Audit Item | Severity (P0/P1/P2/Info) | Verdict (PASS / WARN / FAIL / N/A) | Code & Test Evidence | Detailed Analysis & Remediation |
