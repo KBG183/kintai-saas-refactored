@@ -5,6 +5,17 @@ import com.example.kintai.domain.attendance.dto.AttendancePunchDto;
 import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
 import com.example.kintai.domain.attendance.service.AttendanceService;
 import com.example.kintai.domain.member.mapper.MemberMapper;
+import com.example.kintai.domain.shift.dto.ShiftDto;
+import com.example.kintai.domain.shift.mapper.ShiftMapper;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.exceptions.PersistenceException;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.datasource.unpooled.UnpooledDataSource;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -22,7 +33,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -102,9 +115,10 @@ class MySQLConcurrencyTest {
                 .withUsername("test")
                 .withPassword("test");
 
-        @Test
-        @DisplayName("実MySQL 8.0上でschema.sql適用後にchk_break_duration制約およびFOR UPDATE行ロック競合が機能すること")
-        void realMySql_enforcesSchemaConstraintsAndForUpdateRowLock() throws Exception {
+        private static SqlSessionFactory shiftSessions;
+
+        @BeforeAll
+        static void initializeDatabase() throws Exception {
             java.nio.file.Path schemaPath = java.nio.file.Paths.get("src/main/resources/db/schema.sql");
             String rawSql = java.nio.file.Files.readString(schemaPath, java.nio.charset.StandardCharsets.UTF_8);
             String cleanedSql = java.util.Arrays.stream(rawSql.split("\\R"))
@@ -129,8 +143,89 @@ class MySQLConcurrencyTest {
                         + "VALUES (1, 1, 'TestStore', 'INV001', 'QR001')");
                 stmt.execute("INSERT IGNORE INTO store_staff (store_staff_id, store_id, member_id, hourly_wage, joined_date) "
                         + "VALUES (1, 1, 2, 1200, '2026-11-01')");
+                stmt.execute("INSERT INTO store (store_id, owner_id, store_name, invite_code, qr_token) "
+                        + "VALUES (2, 1, 'OtherStore', 'INV002', 'QR002')");
+                stmt.execute("INSERT INTO store_staff (store_staff_id, store_id, member_id, hourly_wage, joined_date) "
+                        + "VALUES (2, 2, 2, 1200, '2026-11-01'), (3, 1, 1, 1200, '2026-11-01')");
+                stmt.execute("""
+                        INSERT INTO shift_schedule (shift_id, store_id, store_staff_id, work_date,
+                            requested_start_at, requested_end_at) VALUES
+                        (10, 1, 1, '2026-11-30', '2026-11-30 22:00:00', '2026-12-01 02:00:00'),
+                        (11, 1, 3, '2026-11-30', '2026-11-30 18:00:00', '2026-12-01 00:00:00'),
+                        (12, 1, 1, '2026-12-02', '2026-12-02 00:00:00', '2026-12-02 05:00:00'),
+                        (13, 2, 2, '2026-12-01', '2026-12-01 08:00:00', '2026-12-01 14:00:00')
+                        """);
                 stmt.execute("INSERT IGNORE INTO attendance (attendance_id, store_id, store_staff_id, work_date, clock_in_at) "
                         + "VALUES (1, 1, 1, '2026-12-01', '2026-12-01 09:00:00')");
+            }
+
+            var dataSource = new UnpooledDataSource(MYSQL.getDriverClassName(), MYSQL.getJdbcUrl(),
+                    MYSQL.getUsername(), MYSQL.getPassword());
+            var config = new Configuration(new Environment("mysql-test", new JdbcTransactionFactory(), dataSource));
+            config.setMapUnderscoreToCamelCase(true);
+            String mapperPath = "mapper/shift/ShiftMapper.xml";
+            try (var xml = ShiftMapper.class.getClassLoader().getResourceAsStream(mapperPath)) {
+                new XMLMapperBuilder(xml, config, mapperPath, config.getSqlFragments()).parse();
+            }
+            shiftSessions = new SqlSessionFactoryBuilder().build(config);
+        }
+
+        @Test
+        void realMySql_executesShiftLockQueriesAgainstScopedRows() throws Exception {
+            try (var holder = shiftSessions.openSession(); var contender = shiftSessions.openSession()) {
+                var locks = holder.getMapper(ShiftMapper.class);
+                var waiting = contender.getMapper(ShiftMapper.class);
+                List<Long> staffIds = List.of(3L, 2L, 1L);
+                List<Long> shiftIds = List.of(13L, 11L, 10L);
+                assertThat(locks.lockStoreStaffsByIdsForUpdate(staffIds, 1L)).containsExactly(1L, 3L);
+                assertThat(locks.findShiftsByIdsForUpdate(shiftIds, 1L))
+                        .extracting(ShiftDto::getShiftId).containsExactly(10L, 11L);
+
+                try (Statement statement = contender.getConnection().createStatement()) {
+                    statement.execute("SET SESSION innodb_lock_wait_timeout = 1");
+                }
+                assertThatThrownBy(() -> waiting.lockStoreStaffsByIdsForUpdate(staffIds, 1L))
+                        .isInstanceOf(PersistenceException.class).hasRootCauseInstanceOf(SQLException.class)
+                        .satisfies(error -> assertThat(((SQLException) error.getCause()).getErrorCode()).isEqualTo(1205));
+                assertThatThrownBy(() -> waiting.findShiftsByIdsForUpdate(shiftIds, 1L))
+                        .isInstanceOf(PersistenceException.class).hasRootCauseInstanceOf(SQLException.class)
+                        .satisfies(error -> assertThat(((SQLException) error.getCause()).getErrorCode()).isEqualTo(1205));
+
+                holder.commit(true);
+                assertThat(waiting.lockStoreStaffsByIdsForUpdate(staffIds, 1L)).containsExactly(1L, 3L);
+                assertThat(waiting.findShiftsByIdsForUpdate(shiftIds, 1L))
+                        .extracting(ShiftDto::getShiftId).containsExactly(10L, 11L);
+            }
+        }
+
+        @Test
+        void realMySql_rejectUpdateChangesOnlyTheRequestedStoreRow() {
+            try (var session = shiftSessions.openSession()) {
+                var mapper = session.getMapper(ShiftMapper.class);
+                assertThat(mapper.updateShiftReject(13L, 1L, "wrong store")).isZero();
+                assertThat(mapper.findById(13L).getStatus()).isEqualTo("SUBMITTED");
+                assertThat(mapper.updateShiftReject(13L, 2L, "declined")).isEqualTo(1);
+                assertThat(mapper.findById(13L)).satisfies(shift -> {
+                    assertThat(shift.getStatus()).isEqualTo("REJECTED");
+                    assertThat(shift.getOwnerMemo()).isEqualTo("declined");
+                });
+            }
+        }
+
+        @Test
+        void realMySql_calendarIncludesOvernightOverlapAndExcludesTouchingBoundaries() {
+            try (var session = shiftSessions.openSession()) {
+                LocalDate start = LocalDate.of(2026, 12, 1);
+                assertThat(session.getMapper(ShiftMapper.class).findShiftEvents(1L, start, start.plusDays(1)))
+                        .extracting(ShiftDto::getShiftId).containsExactly(10L);
+            }
+        }
+
+        @Test
+        @DisplayName("実MySQL 8.0上でschema.sql適用後にchk_break_duration制約およびFOR UPDATE行ロック競合が機能すること")
+        void realMySql_enforcesSchemaConstraintsAndForUpdateRowLock() throws Exception {
+            try (Connection initConn = DriverManager.getConnection(
+                    MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword())) {
 
                 // 1. Real schema.sql chk_break_duration constraint rejects 0 and accepts 1
                 try (PreparedStatement ps = initConn.prepareStatement(

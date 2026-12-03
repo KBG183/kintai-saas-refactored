@@ -15,7 +15,7 @@
 | **Day 2** | **完了** | `feature/auth-security` | Spring Security 6 セッション認証、RBAC（OWNER/STAFF）ロール制御、IDOR脆弱性防御、CSRF保護強化、9大欠陥全数是正 | 実務水準のWebセキュリティおよびマルチテナント境界保護 |
 | **Day 3** | **完了** | `feature/attendance-punch` | 4打刻（出勤・休憩開始・休憩終了・退勤）ステートマシン、非同期（Fetch）UI連動、未退勤デッドロック防止、IDOR多重防御 | リアルタイム勤怠トランザクション処理と状態遷移バリデーション |
 | **Day 4** | **完了** | `feature/shift-request` | FullCalendar連動 スタッフ希望シフト申請機能、最大16時間拘束バリデーション | 外部ライブラリカスタマイズと業務制約の実装力 |
-| **Day 5** | 予定 | `feature/shift-confirm` | 店長によるシフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** による同時更新遮断 | 高度な並行性制御とレースコンディション防御 |
+| **Day 5** | **完了** | `feature/shift-confirm` | 店長によるシフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** による同時更新遮断 | 高度な並行性制御とレースコンディション防御 |
 | **Day 6** | **先行反映・検証済** | `feature/labor-calc-engine` | **労働基準法第37条 6段階割増計算（深夜25%、時間外25%、重複50%、休日35%、休日深夜60%、月60h超25%追加）** | 現地労働法規に厳密準拠したコア金融・労務ドメイン構築力 |
 | **Day 7** | 予定 | `feature/payroll-batch` | 月次給与自動集計（締日判定・未承認勤怠ガード・1円単位四捨五入 `HALF_UP`） | 金融・会計システムの厳密な端数処理および帳簿ロック管理 |
 | **Day 8** | 予定 | `feature/payroll-excel` | Apache POI 5.2 による税理士・社労士提出用 公式給与台帳（Excel）自動生成 | 実務標準帳票の出力エンジニアリング |
@@ -69,8 +69,8 @@
 - [x] **DEFECT-D3-06**: `AttendanceService.java:151-155, 518-522` - 給与確定済み勤務日に対する退勤打刻および管理者強制締めの完全遮断ガード。
 
 ### [Day 5: シフト確定・排他制御] `feature/shift-confirm`
-- [ ] **DEFECT-D5-01**: `ShiftService.java:117-125` - `confirmShift` における悲観的ロック獲得後のシフトステータス再検証欠落の解消（確定済みシフトの上書き防止）。監査台帳へのPASS記録は未登録。
-- [ ] **DEFECT-D5-02**: `ShiftService.java:107-115` - 単件確定の店舗境界検証（IDOR）は実装済み。一括確定トランザクションは未実装。
+- [x] **DEFECT-D5-01**: `ShiftService.java` - `confirmShift`・`rejectShift`・`batchConfirmShifts` における `store_staff` 先行ロックおよび `FOR UPDATE` 再取得後のステータス・店舗境界再検証（IDOR・TOCTOU・確定済み上書き防止）。
+- [x] **DEFECT-D5-02**: `ShiftService.java` / `ShiftApiController.java` - 一括確定トランザクション（`batchConfirmShifts`, `MAX_BATCH_CONFIRM_SIZE=100`, 決定論的昇順ロック）および却下更新件数検証の実装。
 
 ### [Day 6: 労基法第37条計算エンジン] `feature/labor-calc-engine`
 - [ ] **DEFECT-D6-01**: `PayrollCalculator.java` - 労働基準法第32条第1項・第37条に基づく「週40時間超」法定時間外割増の集計ロジック実装。

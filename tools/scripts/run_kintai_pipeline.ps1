@@ -93,15 +93,16 @@ if (-not (Test-Path -LiteralPath $coreScript -PathType Leaf)) {
     throw "QUALITY_ENGINE_NOT_FOUND: Missing run_pipeline_core.ps1 at $coreScript"
 }
 
+if ($SkipAI -and $SkipBuild -and -not $PrintBundleHashOnly) {
+    throw 'INVALID_FLAGS: -SkipAI and -SkipBuild cannot be combined without -PrintBundleHashOnly.'
+}
 if ($SkipAI -and -not $PrintBundleHashOnly) {
-    if (-not $SkipBuild) {
-        Push-Location -LiteralPath $repoRoot
-        try {
-            & cmd /c gradlew.bat check --no-daemon
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        } finally {
-            Pop-Location
-        }
+    Push-Location -LiteralPath $repoRoot
+    try {
+        & cmd /c gradlew.bat check --no-daemon
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    } finally {
+        Pop-Location
     }
     Write-Host "[KINTAI-WRAPPER] Deterministic check completed (-SkipAI)." -ForegroundColor Green
     exit 0
@@ -121,8 +122,13 @@ if ($PrintBundleHashOnly) {
 } else {
     if ($SkipBuild) { $coreParams['SkipBuild'] = $true }
     if ($FullAudit) { $coreParams['FullAudit'] = $true }
+    if ($Track -eq 'L2' -and ($TargetAI -eq 'Qwen' -or ($SkipClaude -and $SkipCodex))) {
+        throw 'INVALID_FLAGS: -Track L2 cannot be combined with local-only AI flags (-TargetAI Qwen or -SkipClaude -SkipCodex).'
+    }
     if ($Track -eq 'L1' -or $TargetAI -eq 'Qwen' -or ($SkipClaude -and $SkipCodex)) {
         $coreParams['LocalOnly'] = $true
+    } elseif ($Track -eq 'L2') {
+        $coreParams['FullAudit'] = $true
     }
     if (-not $SkipClaude -and $TargetAI -in @('ALL', 'Claude')) {
         $coreParams['IncludeClaude'] = $true

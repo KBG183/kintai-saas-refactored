@@ -219,7 +219,7 @@ cd kintai-saas-refactored
 ```bash
 # データベース接続用環境変数の設定例 (Bash)
 export DB_USER=your_db_username
-export DB_PASSWORD=your_db_password
+export DB_PASSWORD="your_db_password"
 ```
 ```yaml
 spring:

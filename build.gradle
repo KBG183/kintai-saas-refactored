@@ -293,7 +293,8 @@ tasks.register('verifySanitization') {
 		scanTree(file('tools/hooks'), ['*'])
 		scanTree(file('specs'), ['**/*.md'])
 		scanTree(file('.github'), ['**/*.yml', '**/*.yaml', '**/*.md'])
-		['settings.gradle', 'README.md', 'GEMINI.md', 'AGENTS.md', 'qa-profile.json', 'kintai_requirements_specification.md'].each { n ->
+	['settings.gradle', 'README.md', 'GEMINI.md', 'AGENTS.md', 'qa-profile.json', 'kintai_requirements_specification.md',
+	 'project_manifest.json', 'audit/finding_queue.json', 'audit/antigravity_review.json'].each { n ->
 			def f = file(n)
 			if (f.exists()) scanLines(f)
 		}
@@ -302,6 +303,44 @@ tasks.register('verifySanitization') {
 		}
 	}
 }
+
+tasks.register('verifyAuditHistory') {
+	group = 'verification'
+	description = 'Checks that both dossiers account for the recorded queue runs.'
+	doLast {
+		def queue = new groovy.json.JsonSlurper().parse(file('audit/finding_queue.json'))
+		def expected = queue.items.countBy { it.source_run_id }
+		def dossiers = [file('docs/technical_audit_dossier.md')]
+		def localTranslation = file('docs/technical_audit_dossier_KO.md')
+		if (localTranslation.isFile()) dossiers.add(localTranslation)
+		def queueRow = ~/^\s*\|\s*`(\d{8}_\d{6}_\d+_[a-f0-9]{8})`\s*\|\s*([A-Z0-9_]+)\s*\|\s*([A-Z0-9_]+)\s*\|\s*(\d+)\s*\|\s*$/
+		dossiers.each { dossier ->
+			def documented = [:]
+			dossier.readLines('UTF-8').each { line ->
+				def row = queueRow.matcher(line)
+				if (!row.matches()) return
+				def runId = row.group(1)
+				if (documented.containsKey(runId)) {
+					throw new GradleException("Duplicate audit queue run ${runId} in docs/${dossier.name}.")
+				}
+				documented[runId] = row.group(4).toInteger()
+				def receiptFile = file("audit/runs/${runId}/receipt.json")
+				if (receiptFile.isFile()) {
+					def receipt = new groovy.json.JsonSlurper().parse(receiptFile)
+					if (receipt.run_id != runId || receipt.stage != row.group(2) || receipt.verdict != row.group(3)) {
+						throw new GradleException("Audit receipt differs for ${runId} in docs/${dossier.name}.")
+					}
+				}
+			}
+			if (documented != expected) {
+				throw new GradleException("Audit queue history differs in docs/${dossier.name}.")
+			}
+		}
+		println "verifyAuditHistory: PASS (${expected.size()} queue runs in ${dossiers.size()} dossier(s))"
+	}
+}
+
+tasks.named('check') { dependsOn('verifyAuditHistory') }
 
 tasks.register('verifyPowershellGates') {
 	group = 'verification'

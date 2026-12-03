@@ -65,6 +65,23 @@ function Assert-Gate(
 [void][IO.Directory]::CreateDirectory($repo)
 $passed = $false
 try {
+    $manifestPath = Join-Path $PSScriptRoot '../../project_manifest.json'
+    $manifestRules = (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json).sanitization.forbidden_patterns
+    $quotedCases = @(
+        @{ Line = 'spring.datasource.password="fixture only"'; Detected = $true },
+        @{ Line = "secret: 'fixture only'"; Detected = $true },
+        @{ Line = '{"password":"fixture only"}'; Detected = $true },
+        @{ Line = 'spring.datasource.password="${DB_PASSWORD}"'; Detected = $false },
+        @{ Line = '{"secret":"${SECRET_NAME}"}'; Detected = $false },
+        @{ Line = 'secret: ""'; Detected = $false }
+    )
+    for ($i = 0; $i -lt $quotedCases.Count; $i++) {
+        $case = $quotedCases[$i]
+        $matchesRule = @($manifestRules | Where-Object { $case.Line -match $_ }).Count -gt 0
+        if ($matchesRule -ne $case.Detected) { throw "Unexpected manifest pattern verdict for fixture $i." }
+        $script:checks++
+    }
+
     Invoke-FixtureGit @('init', '-q')
     Write-Fixture '.gitignore' "/audit/`n"
     Write-Fixture 'baseline.txt' "original`n"

@@ -1,6 +1,7 @@
 package com.example.kintai.domain.shift.controller;
 
 import com.example.kintai.domain.shift.dto.CalendarEventDto;
+import com.example.kintai.domain.shift.dto.ShiftBatchConfirmDto;
 import com.example.kintai.domain.shift.dto.ShiftConfirmDto;
 import com.example.kintai.domain.shift.dto.ShiftRequestDto;
 import com.example.kintai.domain.shift.service.ShiftService;
@@ -76,11 +77,37 @@ public class ShiftApiController {
             @RequestBody ShiftConfirmDto confirmDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        if (userDetails == null || (!"OWNER".equalsIgnoreCase(userDetails.getRole())
-                && !"ROLE_OWNER".equalsIgnoreCase(userDetails.getRole()))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "シフト確定は管理者権限が必要です。");
-        }
+        requireShiftOwner(userDetails);
         shiftService.confirmShift(shiftId, confirmDto, userDetails.getStoreId());
         return ResponseEntity.ok(ApiResponse.ok("シフトが確定されました。", null));
+    }
+
+    @PutMapping("/batch-confirm")
+    public ResponseEntity<ApiResponse<Integer>> batchConfirmShifts(
+            @RequestBody ShiftBatchConfirmDto batchDto,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        requireShiftOwner(userDetails);
+        int confirmedCount = shiftService.batchConfirmShifts(batchDto, userDetails.getStoreId());
+        return ResponseEntity.ok(ApiResponse.ok("シフトが一括確定されました。", confirmedCount));
+    }
+
+    @PutMapping("/{shiftId}/reject")
+    public ResponseEntity<ApiResponse<Void>> rejectShift(
+            @PathVariable("shiftId") Long shiftId,
+            @RequestBody(required = false) ShiftConfirmDto rejectDto,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        requireShiftOwner(userDetails);
+        shiftService.rejectShift(shiftId, rejectDto != null ? rejectDto.getOwnerMemo() : null, userDetails.getStoreId());
+        return ResponseEntity.ok(ApiResponse.ok("シフトが却下されました。", null));
+    }
+
+    private static void requireShiftOwner(CustomUserDetails userDetails) {
+        if (userDetails == null || userDetails.getStoreId() == null
+                || (!"OWNER".equalsIgnoreCase(userDetails.getRole())
+                && !"ROLE_OWNER".equalsIgnoreCase(userDetails.getRole()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "シフトの処理には所属店舗の管理者権限が必要です。");
+        }
     }
 }

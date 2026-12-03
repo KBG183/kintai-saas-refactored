@@ -71,6 +71,8 @@ public class SecurityConfig {
                                 "/attendance/mod-requests/**",
                                 "/api/attendance/mod-requests/**",
                                 "/api/shifts/*/confirm",
+                                "/api/shifts/batch-confirm",
+                                "/api/shifts/*/reject",
                                 "/members/**",
                                 "/api/members/**"
                         ).hasRole("OWNER")

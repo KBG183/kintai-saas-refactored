@@ -31,7 +31,8 @@
   - 最優先証拠: 指摘された失敗シナリオを失敗するJUnit 5テストに変換し `./gradlew check` で機械再現。再現されない空論は即時却下。
   - 相互反証: 各モデルの指摘をコードに基づき反証し、反証不能な指摘のみ真の欠陥と判定。見解不一致時のみ人間にエスカレーション。
 - **L4: Fail-Closed判定および監査台帳保存**:
-  - 未解決のP0/P1重大欠陥が存在する場合、ビルドを非ゼロ終了コードで遮断（Fail-Closed）。
+  - 未解決のP0/P1重大欠陥が存在する場合、ビルドを非ゼロ終了コードで遮断（Fail-Closed）。P2以下は非遮断（Advisory）として `l4_advisory_findings.json` に記録する。
+  - L2は同一ブランチにつき最終コミット直前1回（1-Shot）のみ実行し、L2で検出されたP0/P1是正後の収束検証は `L0 (./gradlew check)` ＋ `L1 (ローカル Qwen 27B)` のみで完結させる。
   - 全検証ログを `audit/runs/` 配下に領収書として永続化。
 
 ---
@@ -70,7 +71,7 @@ flowchart LR
 | **Day 2** | **完了** | `feature/auth-security` | Spring Security 6 セッション認証、RBAC権限分離、IDOR防御、9大欠陥全数是正 |
 | **Day 3** | **完了** | `feature/attendance-punch` | 4打刻ステートマシン、非同期UI連携、ゴースト打刻締め処理、IDOR多重防御 |
 | **Day 4** | **完了** | `feature/shift-request` | FullCalendar連携 希望勤務シフト申請、最大16時間拘束バリデーション |
-| **Day 5** | 待機 | `feature/shift-confirm` | 店舗管理者シフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** 同時実行制御 |
+| **Day 5** | **完了** | `feature/shift-confirm` | 店舗管理者シフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** 同時実行制御 |
 | **Day 6** | 待機 | `feature/labor-calc-engine` | **日本労働基準法第37条 6段階法定割増精密計算エンジン** |
 | **Day 7** | 待機 | `feature/payroll-batch` | 月次給与自動集計バッチ、未処理勤怠ガード、1円単位端数処理（`HALF_UP`） |
 | **Day 8** | 待機 | `feature/payroll-excel` | Apache POI 5.2基盤 公式給与台帳Excelダウンロード |
