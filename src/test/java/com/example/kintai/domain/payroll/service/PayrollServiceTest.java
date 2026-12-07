@@ -2,7 +2,9 @@ package com.example.kintai.domain.payroll.service;
 
 import com.example.kintai.domain.attendance.dto.AttendanceDto;
 import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
+import com.example.kintai.domain.payroll.dto.PayrollBatchResultDto;
 import com.example.kintai.domain.payroll.dto.PayrollDailyDetailDto;
+import com.example.kintai.domain.payroll.dto.PayrollDetailResponseDto;
 import com.example.kintai.domain.payroll.dto.PayrollDto;
 import com.example.kintai.domain.payroll.mapper.PayrollMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,9 +21,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -266,5 +270,166 @@ class PayrollServiceTest {
         assertThatThrownBy(() -> service.calculatePayrollForStaff(STORE_ID, STAFF_ID, "2026-12", decStart, decEnd))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("境界週の前期間");
+    }
+
+    @Test
+    @DisplayName("月次バッチは確定済・支払済スタッフをスキップし、DRAFTのみ昇順ロックで再計算する")
+    void calculateMonthlyPayroll_skipsConfirmedAndPaid_andProcessesDraftInOrder() {
+        when(payrollMapper.existsStoreById(STORE_ID)).thenReturn(true);
+        when(payrollMapper.getPayCutoffDayByStoreId(STORE_ID)).thenReturn(99);
+        when(payrollMapper.findBatchTargetStaffIds(STORE_ID, START, END, YEAR_MONTH))
+                .thenReturn(List.of(1L, 2L, 3L));
+
+        PayrollDto confirmed = new PayrollDto();
+        confirmed.setStoreStaffId(1L);
+        confirmed.setPayrollStatus("CONFIRMED");
+
+        PayrollDto paid = new PayrollDto();
+        paid.setStoreStaffId(2L);
+        paid.setPayrollStatus("PAID");
+
+        PayrollDto draft = new PayrollDto();
+        draft.setPayrollId(30L);
+        draft.setStoreStaffId(3L);
+        draft.setPayrollStatus("DRAFT");
+
+        when(payrollMapper.findByStaffAndMonthForUpdate(1L, YEAR_MONTH)).thenReturn(confirmed);
+        when(payrollMapper.findByStaffAndMonthForUpdate(2L, YEAR_MONTH)).thenReturn(paid);
+        when(payrollMapper.findByStaffAndMonthForUpdate(3L, YEAR_MONTH)).thenReturn(draft);
+        when(attendanceMapper.findCompletedAttendancesForStaffAndPeriod(3L, START, END))
+                .thenReturn(List.of(attendance(TUESDAY, 480)));
+
+        PayrollBatchResultDto result = service.calculateMonthlyPayroll(STORE_ID, YEAR_MONTH);
+
+        assertThat(result.getTotalTargetCount()).isEqualTo(3);
+        assertThat(result.getCalculatedCount()).isEqualTo(1);
+        assertThat(result.getSkippedConfirmedCount()).isEqualTo(1);
+        assertThat(result.getSkippedPaidCount()).isEqualTo(1);
+        assertThat(result.getSkippedStaffIds()).containsExactly(1L, 2L);
+
+        InOrder order = inOrder(payrollMapper);
+        order.verify(payrollMapper).lockStoreStaffForUpdate(1L);
+        order.verify(payrollMapper).findByStaffAndMonthForUpdate(1L, YEAR_MONTH);
+        order.verify(payrollMapper).lockStoreStaffForUpdate(2L);
+        order.verify(payrollMapper).findByStaffAndMonthForUpdate(2L, YEAR_MONTH);
+        order.verify(payrollMapper).lockStoreStaffForUpdate(3L);
+        order.verify(payrollMapper).findByStaffAndMonthForUpdate(3L, YEAR_MONTH);
+        verify(payrollMapper, times(1)).upsertPayroll(any());
+    }
+
+    @Test
+    @DisplayName("月次バッチで店舗未存在または締日未設定の場合は例外で中断する")
+    void calculateMonthlyPayroll_missingStoreOrNullCutoff_throwsException() {
+        when(payrollMapper.existsStoreById(999L)).thenReturn(false);
+        assertThatThrownBy(() -> service.calculateMonthlyPayroll(999L, YEAR_MONTH))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("存在しない店舗");
+
+        when(payrollMapper.existsStoreById(STORE_ID)).thenReturn(true);
+        when(payrollMapper.getPayCutoffDayByStoreId(STORE_ID)).thenReturn(null);
+        assertThatThrownBy(() -> service.calculateMonthlyPayroll(STORE_ID, YEAR_MONTH))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("締日");
+    }
+
+    @Test
+    @DisplayName("確定処理は store_staff -> payroll 順でロックし、更新件数0の場合は例外を送出する")
+    void confirmPayroll_locksStoreStaffBeforePayroll_andThrowsWhenUpdateReturnsZero() {
+        PayrollDto preview = new PayrollDto();
+        preview.setPayrollId(10L);
+        preview.setStoreId(STORE_ID);
+        preview.setStoreStaffId(STAFF_ID);
+
+        PayrollDto locked = new PayrollDto();
+        locked.setPayrollId(10L);
+        locked.setStoreId(STORE_ID);
+        locked.setStoreStaffId(STAFF_ID);
+        locked.setTargetYearMonth(YEAR_MONTH);
+        locked.setRangeStartDate(LocalDate.of(2025, 1, 1));
+        locked.setRangeEndDate(LocalDate.of(2025, 1, 31));
+        locked.setPayrollStatus("DRAFT");
+
+        when(payrollMapper.findById(10L)).thenReturn(preview);
+        when(payrollMapper.findByIdForUpdate(10L)).thenReturn(locked);
+        when(payrollMapper.findByStaffAndMonthForUpdate(STAFF_ID, YEAR_MONTH)).thenReturn(locked);
+        when(attendanceMapper.findCompletedAttendancesForStaffAndPeriod(eq(STAFF_ID), any(), any()))
+                .thenReturn(List.of(attendance(LocalDate.of(2025, 1, 6), 480)));
+        when(payrollMapper.updatePayrollStatusConfirm(eq(10L), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.confirmPayroll(10L, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("確定ステータス");
+
+        InOrder order = inOrder(payrollMapper);
+        order.verify(payrollMapper).lockStoreStaffForUpdate(STAFF_ID);
+        order.verify(payrollMapper).findByIdForUpdate(10L);
+    }
+
+    @Test
+    @DisplayName("明細詳細取得時にサマリと日別明細の双方へ休日手当がマッピングされる")
+    void getPayrollDetail_includesHolidayAllowanceInSummaryAndDaily() {
+        PayrollDto header = new PayrollDto();
+        header.setPayrollId(50L);
+        header.setStoreId(STORE_ID);
+        header.setStoreStaffId(STAFF_ID);
+        header.setStaffName("山田太郎");
+        header.setTargetYearMonth(YEAR_MONTH);
+        header.setWorkDaysCount(1);
+        header.setTotalWorkMinutes(480);
+        header.setTotalNightMinutes(0);
+        header.setTotalOvertimeMinutes(0);
+        header.setBasePay(8000);
+        header.setNightAllowance(0);
+        header.setOvertimeAllowance(0);
+        header.setHolidayAllowance(2800);
+        header.setTransportAllowance(500);
+        header.setGrossPay(11300);
+        header.setPayrollStatus("DRAFT");
+
+        PayrollDailyDetailDto daily = new PayrollDailyDetailDto();
+        daily.setAttendanceId(100L);
+        daily.setWorkDate(SUNDAY);
+        daily.setTotalBreakMinutes(60);
+        daily.setNetWorkMinutes(480);
+        daily.setNightWorkMinutes(0);
+        daily.setOvertimeMinutes(0);
+        daily.setAppliedHourlyWage(1000);
+        daily.setBasePay(8000);
+        daily.setNightAllowance(0);
+        daily.setOvertimeAllowance(0);
+        daily.setHolidayAllowance(2800);
+        daily.setTransportAmount(500);
+
+        when(payrollMapper.findById(50L)).thenReturn(header);
+        when(payrollMapper.findDailyDetailsByPayrollId(50L)).thenReturn(List.of(daily));
+
+        PayrollDetailResponseDto detail = service.getPayrollDetail(50L);
+
+        assertThat(detail.getSummary().getHolidayAllowance()).isEqualTo(2800);
+        assertThat(detail.getDailyAttendances()).hasSize(1);
+        assertThat(detail.getDailyAttendances().get(0).getHolidayAllowance()).isEqualTo(2800);
+    }
+
+    @Test
+    @DisplayName("端数四捨五入(HALF_UP)後の各支給項目合計が総支給額(grossPay)と厳密に一致する")
+    void calculatePayroll_grossPayEqualsSumOfAllowances() {
+        // 時給1,001円、実働481分(残業1分, 深夜0分):
+        // 基本給 = 1001*481/60 = 8024.68... -> 8025円
+        // 時間外 = 1001*1/240 = 4.17... -> 4円
+        when(payrollMapper.findHourlyWageForStaffOnDate(STAFF_ID, TUESDAY)).thenReturn(1001);
+        when(payrollMapper.findTransportLimitForStaffOnDate(STAFF_ID, END)).thenReturn(15000);
+        when(payrollMapper.findDailyTransportFeeForStaffOnDate(STAFF_ID, TUESDAY)).thenReturn(420);
+
+        PayrollDto payroll = calculate(attendance(TUESDAY, 481));
+
+        int sumOfComponents = payroll.getBasePay()
+                + payroll.getNightAllowance()
+                + payroll.getOvertimeAllowance()
+                + payroll.getHolidayAllowance()
+                + payroll.getTransportAllowance();
+        assertThat(payroll.getBasePay()).isEqualTo(8025);
+        assertThat(payroll.getOvertimeAllowance()).isEqualTo(4);
+        assertThat(payroll.getGrossPay()).isEqualTo(sumOfComponents);
+        assertThat(payroll.getGrossPay()).isEqualTo(8449);
     }
 }

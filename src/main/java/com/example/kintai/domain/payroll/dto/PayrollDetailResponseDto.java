@@ -22,6 +22,7 @@ public class PayrollDetailResponseDto {
         private Integer basePay;
         private Integer nightAllowance;
         private Integer overtimeAllowance;
+        private Integer holidayAllowance;
         private Integer transportAllowance;
         private Integer grossPay;
         private String payrollStatus;
@@ -42,6 +43,8 @@ public class PayrollDetailResponseDto {
         public void setNightAllowance(Integer nightAllowance) { this.nightAllowance = nightAllowance; }
         public Integer getOvertimeAllowance() { return overtimeAllowance; }
         public void setOvertimeAllowance(Integer overtimeAllowance) { this.overtimeAllowance = overtimeAllowance; }
+        public Integer getHolidayAllowance() { return holidayAllowance; }
+        public void setHolidayAllowance(Integer holidayAllowance) { this.holidayAllowance = holidayAllowance; }
         public Integer getTransportAllowance() { return transportAllowance; }
         public void setTransportAllowance(Integer transportAllowance) { this.transportAllowance = transportAllowance; }
         public Integer getGrossPay() { return grossPay; }
@@ -62,6 +65,7 @@ public class PayrollDetailResponseDto {
         private Integer basePay;
         private Integer nightAllowance;
         private Integer overtimeAllowance;
+        private Integer holidayAllowance;
         private Integer transportAmount;
 
         public DailyAttendanceDetail() {}
@@ -88,6 +92,8 @@ public class PayrollDetailResponseDto {
         public void setNightAllowance(Integer nightAllowance) { this.nightAllowance = nightAllowance; }
         public Integer getOvertimeAllowance() { return overtimeAllowance; }
         public void setOvertimeAllowance(Integer overtimeAllowance) { this.overtimeAllowance = overtimeAllowance; }
+        public Integer getHolidayAllowance() { return holidayAllowance; }
+        public void setHolidayAllowance(Integer holidayAllowance) { this.holidayAllowance = holidayAllowance; }
         public Integer getTransportAmount() { return transportAmount; }
         public void setTransportAmount(Integer transportAmount) { this.transportAmount = transportAmount; }
     }

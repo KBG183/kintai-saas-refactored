@@ -50,6 +50,8 @@ public interface PayrollMapper {
             @Param("endDate") LocalDate endDate
     );
 
+    boolean existsStoreById(@Param("storeId") Long storeId);
+
     Integer getPayCutoffDayByStoreId(@Param("storeId") Long storeId);
 
     Integer findHourlyWageForStaffOnDate(
@@ -71,4 +73,11 @@ public interface PayrollMapper {
     void lockStoreStaffForUpdate(@Param("storeStaffId") Long storeStaffId);
 
     List<Long> findActiveStaffIdsByStoreId(@Param("storeId") Long storeId);
+
+    List<Long> findBatchTargetStaffIds(
+            @Param("storeId") Long storeId,
+            @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate,
+            @Param("targetYearMonth") String targetYearMonth
+    );
 }

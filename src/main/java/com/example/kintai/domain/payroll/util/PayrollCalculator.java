@@ -285,4 +285,25 @@ public final class PayrollCalculator {
         return numerator.divide(BigDecimal.valueOf(denominator), 0, RoundingMode.HALF_UP)
                 .intValueExact();
     }
+
+    /**
+     * 各支給項目（日次1円未満HALF_UP丸め済みの基本給・各種手当）を合算し、
+     * 非負整合性および整数オーバーフローを検証して総支給額を算出する。
+     */
+    public static int calculateAndVerifyGrossPay(
+            int basePay,
+            int nightAllowance,
+            int overtimeAllowance,
+            int holidayAllowance,
+            int transportAllowance
+    ) {
+        if (basePay < 0 || nightAllowance < 0 || overtimeAllowance < 0
+                || holidayAllowance < 0 || transportAllowance < 0) {
+            throw new IllegalStateException("支給項目に負数の金額を含めることはできません。");
+        }
+        return Math.addExact(
+                Math.addExact(Math.addExact(basePay, nightAllowance), overtimeAllowance),
+                Math.addExact(holidayAllowance, transportAllowance)
+        );
+    }
 }

@@ -1,5 +1,6 @@
 package com.example.kintai.domain.payroll.controller;
 
+import com.example.kintai.domain.payroll.dto.PayrollBatchResultDto;
 import com.example.kintai.domain.payroll.dto.PayrollCalculateRequestDto;
 import com.example.kintai.domain.payroll.dto.PayrollConfirmRequestDto;
 import com.example.kintai.domain.payroll.dto.PayrollDetailResponseDto;
@@ -47,13 +48,15 @@ public class PayrollApiController {
      * 月別給与一括計算 (Upsert)
      */
     @PostMapping("/calculate")
-    public ResponseEntity<ApiResponse<Void>> calculateMonthlyPayroll(
+    public ResponseEntity<ApiResponse<PayrollBatchResultDto>> calculateMonthlyPayroll(
             @RequestBody PayrollCalculateRequestDto requestDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         validateStoreOwnerAccess(userDetails, requestDto.getStoreId());
-        payrollService.calculateMonthlyPayroll(requestDto.getStoreId(), requestDto.getTargetYearMonth());
-        return ResponseEntity.ok(ApiResponse.ok("給与計算が完了しました。", null));
+        PayrollBatchResultDto result = payrollService.calculateMonthlyPayroll(
+                requestDto.getStoreId(), requestDto.getTargetYearMonth()
+        );
+        return ResponseEntity.ok(ApiResponse.ok("給与計算が完了しました。", result));
     }
 
     /**
@@ -65,9 +68,22 @@ public class PayrollApiController {
             @RequestBody(required = false) PayrollConfirmRequestDto confirmDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        validatePayrollAccess(userDetails, payrollId);
+        validateOwnerPayrollAccess(userDetails, payrollId);
         payrollService.confirmPayroll(payrollId, confirmDto);
         return ResponseEntity.ok(ApiResponse.ok("給与が確定されました。", null));
+    }
+
+    /**
+     * 給与支払確定処理 (CONFIRMED -> PAID)
+     */
+    @PostMapping("/{payrollId}/pay")
+    public ResponseEntity<ApiResponse<Void>> payPayroll(
+            @PathVariable("payrollId") Long payrollId,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        validateOwnerPayrollAccess(userDetails, payrollId);
+        payrollService.payPayroll(payrollId);
+        return ResponseEntity.ok(ApiResponse.ok("給与の支払処理が完了しました。", null));
     }
 
     /**
@@ -107,8 +123,18 @@ public class PayrollApiController {
         if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
             throw new AccessDeniedException("オーナー権限が必要です。");
         }
-        if (userDetails.getStoreId() != null && !userDetails.getStoreId().equals(storeId)) {
+        if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(storeId)) {
             throw new AccessDeniedException("アクセス権限のない店舗です。(ID: " + storeId + ")");
+        }
+    }
+
+    private void validateOwnerPayrollAccess(CustomUserDetails userDetails, Long payrollId) {
+        if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
+            throw new AccessDeniedException("オーナー権限が必要です。");
+        }
+        PayrollDto header = payrollService.getPayrollHeader(payrollId);
+        if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(header.getStoreId())) {
+            throw new AccessDeniedException("他店舗の給与データにはアクセスできません。");
         }
     }
 
@@ -116,15 +142,12 @@ public class PayrollApiController {
         if (userDetails == null) {
             throw new AccessDeniedException("認証が必要です。");
         }
-        PayrollDetailResponseDto detail = payrollService.getPayrollDetail(payrollId);
-        if (detail == null) {
-            throw new IllegalArgumentException("存在しない給与データです。(ID: " + payrollId + ")");
-        }
-        Long payrollStoreId = detail.getStoreId();
-        Long staffId = detail.getStoreStaffId();
+        PayrollDto header = payrollService.getPayrollHeader(payrollId);
+        Long payrollStoreId = header.getStoreId();
+        Long staffId = header.getStoreStaffId();
 
         if ("ROLE_OWNER".equals(userDetails.getRole())) {
-            if (userDetails.getStoreId() != null && !userDetails.getStoreId().equals(payrollStoreId)) {
+            if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(payrollStoreId)) {
                 throw new AccessDeniedException("他店舗の給与データにはアクセスできません。");
             }
         } else {
