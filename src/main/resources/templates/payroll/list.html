@@ -45,6 +45,7 @@
                             <th>基本給</th>
                             <th>深夜手当</th>
                             <th>残業手当</th>
+                            <th>休日手当</th>
                             <th>通勤手当</th>
                             <th class="table-primary text-primary fw-bold">総支給額</th>
                             <th>操作</th>
@@ -52,7 +53,7 @@
                     </thead>
                     <tbody id="payrollTableBody">
                         <tr>
-                            <td colspan="12" class="py-4 text-muted">データを読み込み中...</td>
+                            <td colspan="13" class="py-4 text-muted">データを読み込み中...</td>
                         </tr>
                     </tbody>
                 </table>
@@ -96,6 +97,7 @@
                                     <th>基本給</th>
                                     <th>深夜手当</th>
                                     <th>残業手当</th>
+                                    <th>休日手当</th>
                                     <th>通勤手当</th>
                                 </tr>
                             </thead>
@@ -135,26 +137,31 @@
             // 給与一覧の読み込み
             function loadPayrollList() {
                 const tbody = document.getElementById('payrollTableBody');
-                tbody.innerHTML = '<tr><td colspan="12" class="py-4 text-muted"><i class="fa-solid fa-spinner fa-spin me-2"></i>データを読み込み中...</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="13" class="py-4 text-muted"><i class="fa-solid fa-spinner fa-spin me-2"></i>データを読み込み中...</td></tr>';
 
                 fetch(`/api/payroll/list?storeId=${storeId}&yearMonth=${currentYearMonth}`)
                     .then(res => res.json())
                     .then(resData => {
                         const list = resData.data;
                         if (!list || list.length === 0) {
-                            tbody.innerHTML = '<tr><td colspan="12" class="py-4 text-muted">該当月の給与データがありません。「給与一括計算」を実行してください。</td></tr>';
+                            tbody.innerHTML = '<tr><td colspan="13" class="py-4 text-muted">該当月の給与データがありません。「給与一括計算」を実行してください。</td></tr>';
                             return;
                         }
 
                         tbody.innerHTML = list.map(item => {
+                            const isDraft = item.payrollStatus === 'DRAFT';
                             const isConfirmed = item.payrollStatus === 'CONFIRMED';
-                            const statusBadge = isConfirmed
-                                ? '<span class="badge bg-success">確定</span>'
-                                : '<span class="badge bg-warning text-dark">未確定(DRAFT)</span>';
+                            const isPaid = item.payrollStatus === 'PAID';
+                            let statusBadge = '<span class="badge bg-warning text-dark">未確定(DRAFT)</span>';
+                            if (isConfirmed) {
+                                statusBadge = '<span class="badge bg-success">確定</span>';
+                            } else if (isPaid) {
+                                statusBadge = '<span class="badge bg-primary">支払済</span>';
+                            }
 
-                            const confirmBtn = isConfirmed
-                                ? '<button class="btn btn-sm btn-outline-secondary" disabled>確定済</button>'
-                                : `<button class="btn btn-sm btn-outline-success fw-bold btn-confirm" data-id="${item.payrollId}" data-gross="${item.grossPay}" data-name="${item.staffName}">確定</button>`;
+                            const confirmBtn = isDraft
+                                ? `<button class="btn btn-sm btn-outline-success fw-bold btn-confirm" data-id="${item.payrollId}" data-gross="${item.grossPay}" data-name="${item.staffName}">確定</button>`
+                                : `<button class="btn btn-sm btn-outline-secondary" disabled>${isPaid ? '支払済' : '確定済'}</button>`;
 
                             return `
                                 <tr>
@@ -167,6 +174,7 @@
                                     <td>${formatYen(item.basePay)}</td>
                                     <td>${formatYen(item.nightAllowance)}</td>
                                     <td>${formatYen(item.overtimeAllowance)}</td>
+                                    <td>${formatYen(item.holidayAllowance)}</td>
                                     <td>${formatYen(item.transportAllowance)}</td>
                                     <td class="table-primary fw-bold text-primary">${formatYen(item.grossPay)}</td>
                                     <td>
@@ -182,7 +190,7 @@
                         attachActionListeners();
                     })
                     .catch(err => {
-                        tbody.innerHTML = `<tr><td colspan="12" class="py-4 text-danger">読み込みエラー: ${err}</td></tr>`;
+                        tbody.innerHTML = `<tr><td colspan="13" class="py-4 text-danger">読み込みエラー: ${err}</td></tr>`;
                     });
             }
 
@@ -257,8 +265,8 @@
                             </div>
                             <div class="col-md-2">
                                 <div class="p-2 border rounded bg-light">
-                                    <div class="text-muted small">深夜・残業手当</div>
-                                    <div class="h5 mb-0 fw-bold">${formatYen(s.nightAllowance + s.overtimeAllowance)}</div>
+                                    <div class="text-muted small">深夜・残業・休日</div>
+                                    <div class="h5 mb-0 fw-bold">${formatYen((s.nightAllowance || 0) + (s.overtimeAllowance || 0) + (s.holidayAllowance || 0))}</div>
                                 </div>
                             </div>
                             <div class="col-md-2">
@@ -278,7 +286,7 @@
                         // 日別詳細内訳
                         const tbody = document.getElementById('dailyDetailTableBody');
                         if (!d.dailyAttendances || d.dailyAttendances.length === 0) {
-                            tbody.innerHTML = '<tr><td colspan="12" class="py-3 text-muted">日別詳細データがありません。</td></tr>';
+                            tbody.innerHTML = '<tr><td colspan="13" class="py-3 text-muted">日別詳細データがありません。</td></tr>';
                         } else {
                             tbody.innerHTML = d.dailyAttendances.map(row => `
                                 <tr>
@@ -293,6 +301,7 @@
                                     <td>${formatYen(row.basePay)}</td>
                                     <td>${formatYen(row.nightAllowance)}</td>
                                     <td>${formatYen(row.overtimeAllowance)}</td>
+                                    <td>${formatYen(row.holidayAllowance)}</td>
                                     <td>${formatYen(row.transportAmount)}</td>
                                 </tr>
                             `).join('');
@@ -329,7 +338,11 @@
                 .then(res => res.json())
                 .then(data => {
                     if (data.success) {
-                        alert(data.message || '給与計算が完了しました。');
+                        const batch = data.data;
+                        const summaryText = batch
+                            ? `\n対象: ${batch.totalTargetCount}名 / 計算: ${batch.calculatedCount}名 / 確定済スキップ: ${batch.skippedConfirmedCount}名 / 支払済スキップ: ${batch.skippedPaidCount}名`
+                            : '';
+                        alert((data.message || '給与計算が完了しました。') + summaryText);
                         loadPayrollList();
                     } else {
                         alert('計算エラー: ' + data.message);

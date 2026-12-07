@@ -136,6 +136,8 @@
             #{payrollStatus}
         )
         ON DUPLICATE KEY UPDATE
+            range_start_date = IF(payroll.payroll_status = 'DRAFT', VALUES(range_start_date), payroll.range_start_date),
+            range_end_date = IF(payroll.payroll_status = 'DRAFT', VALUES(range_end_date), payroll.range_end_date),
             work_days_count = IF(payroll.payroll_status = 'DRAFT', VALUES(work_days_count), payroll.work_days_count),
             total_work_minutes = IF(payroll.payroll_status = 'DRAFT', VALUES(total_work_minutes), payroll.total_work_minutes),
             total_night_minutes = IF(payroll.payroll_status = 'DRAFT', VALUES(total_night_minutes), payroll.total_night_minutes),
@@ -236,12 +238,28 @@
     </update>
 
     <select id="countUnresolvedAttendance" resultType="int">
-        SELECT COUNT(*)
-        FROM attendance
-        WHERE store_staff_id = #{storeStaffId}
-          AND work_date &gt;= #{startDate}
-          AND work_date &lt;= #{endDate}
-          AND attendance_status IN ('WORKING', 'ON_BREAK', 'MOD_REQUESTED')
+        SELECT
+            (
+                SELECT COUNT(*)
+                FROM attendance
+                WHERE store_staff_id = #{storeStaffId}
+                  AND work_date &gt;= #{startDate}
+                  AND work_date &lt;= #{endDate}
+                  AND attendance_status IN ('WORKING', 'ON_BREAK', 'MOD_REQUESTED')
+            ) + (
+                SELECT COUNT(*)
+                FROM attendance_mod_request
+                WHERE store_staff_id = #{storeStaffId}
+                  AND work_date &gt;= #{startDate}
+                  AND work_date &lt;= #{endDate}
+                  AND approval_status = 'PENDING'
+            )
+    </select>
+
+    <select id="existsStoreById" resultType="boolean">
+        SELECT COUNT(*) &gt; 0
+        FROM store
+        WHERE store_id = #{storeId}
     </select>
 
     <select id="getPayCutoffDayByStoreId" resultType="java.lang.Integer">
@@ -292,6 +310,37 @@
         FROM store_staff
         WHERE store_id = #{storeId}
           AND employment_status = 'ACTIVE'
+        ORDER BY store_staff_id ASC
+    </select>
+
+    <select id="findBatchTargetStaffIds" resultType="java.lang.Long">
+        SELECT DISTINCT target.store_staff_id
+        FROM (
+            SELECT store_staff_id
+            FROM store_staff
+            WHERE store_id = #{storeId}
+              AND employment_status = 'ACTIVE'
+            UNION
+            SELECT DISTINCT a.store_staff_id
+            FROM attendance a
+            JOIN store_staff ss ON a.store_staff_id = ss.store_staff_id
+            WHERE ss.store_id = #{storeId}
+              AND a.work_date &gt;= #{startDate}
+              AND a.work_date &lt;= #{endDate}
+            UNION
+            SELECT p.store_staff_id
+            FROM payroll p
+            WHERE p.store_id = #{storeId}
+              AND p.target_year_month = #{targetYearMonth}
+            UNION
+            SELECT DISTINCT mr.store_staff_id
+            FROM attendance_mod_request mr
+            WHERE mr.store_id = #{storeId}
+              AND mr.work_date &gt;= #{startDate}
+              AND mr.work_date &lt;= #{endDate}
+              AND mr.approval_status = 'PENDING'
+        ) target
+        ORDER BY target.store_staff_id ASC
     </select>
 
     <select id="findByIdForUpdate" resultType="com.example.kintai.domain.payroll.dto.PayrollDto">

@@ -9,6 +9,7 @@ import com.example.kintai.domain.payroll.util.PayrollExcelExporter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
@@ -67,31 +68,82 @@ public class PayrollService {
 
     /**
      * 月別給与の一括集計および計算 (Upsert)
+     * 確定済み(CONFIRMED)または支払済み(PAID)の給与は不変性保護のためスキップし、集計サマリを返却する。
      */
-    @Transactional
-    public void calculateMonthlyPayroll(Long storeId, String targetYearMonth) {
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PayrollBatchResultDto calculateMonthlyPayroll(Long storeId, String targetYearMonth) {
+        if (storeId == null || !payrollMapper.existsStoreById(storeId)) {
+            throw new IllegalArgumentException("存在しない店舗IDです。(ID: " + storeId + ")");
+        }
         Integer cutoffDay = payrollMapper.getPayCutoffDayByStoreId(storeId);
-        int payCutoffDay = (cutoffDay != null) ? cutoffDay : 99;
+        if (cutoffDay == null) {
+            throw new IllegalStateException("店舗の給与締日(pay_cutoff_day)が未設定です。(店舗ID: " + storeId + ")");
+        }
 
-        PayrollCalculator.DateRange range = PayrollCalculator.resolveDateRange(targetYearMonth, payCutoffDay);
+        PayrollCalculator.DateRange range = PayrollCalculator.resolveDateRange(targetYearMonth, cutoffDay);
         LocalDate startDate = range.startDate();
         LocalDate endDate = range.endDate();
 
-        List<Long> staffIds = payrollMapper.findActiveStaffIdsByStoreId(storeId);
+        List<Long> staffIds = payrollMapper.findBatchTargetStaffIds(storeId, startDate, endDate, targetYearMonth);
+        if (staffIds == null) {
+            staffIds = Collections.emptyList();
+        }
+
+        int calculatedCount = 0;
+        int skippedConfirmedCount = 0;
+        int skippedPaidCount = 0;
+        List<Long> skippedStaffIds = new ArrayList<>();
 
         for (Long staffId : staffIds) {
-            calculatePayrollForStaff(storeId, staffId, targetYearMonth, startDate, endDate);
+            PayrollDto result = calculatePayrollForStaffInternal(
+                    storeId, staffId, targetYearMonth, startDate, endDate, true
+            );
+            if (result == null) {
+                continue;
+            }
+            if ("CONFIRMED".equals(result.getPayrollStatus())) {
+                skippedConfirmedCount++;
+                skippedStaffIds.add(staffId);
+            } else if ("PAID".equals(result.getPayrollStatus())) {
+                skippedPaidCount++;
+                skippedStaffIds.add(staffId);
+            } else {
+                calculatedCount++;
+            }
         }
+
+        return new PayrollBatchResultDto(
+                staffIds.size(),
+                calculatedCount,
+                skippedConfirmedCount,
+                skippedPaidCount,
+                skippedStaffIds
+        );
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public PayrollDto calculatePayrollForStaff(Long storeId, Long staffId, String targetYearMonth, LocalDate startDate, LocalDate endDate) {
+        return calculatePayrollForStaffInternal(storeId, staffId, targetYearMonth, startDate, endDate, false);
+    }
+
+    private PayrollDto calculatePayrollForStaffInternal(
+            Long storeId,
+            Long staffId,
+            String targetYearMonth,
+            LocalDate startDate,
+            LocalDate endDate,
+            boolean skipIfImmutable
+    ) {
         // 排他制御: 同時計算競合を防止する悲観的ロック (Level 1: store_staff)
         payrollMapper.lockStoreStaffForUpdate(staffId);
 
         // 不変性検証: 既に確定(CONFIRMED)または支払済(PAID)の給与データが存在する場合は再計算・上書きを遮断
         PayrollDto existingPayroll = payrollMapper.findByStaffAndMonthForUpdate(staffId, targetYearMonth);
         if (existingPayroll != null && !"DRAFT".equals(existingPayroll.getPayrollStatus())) {
+            if (skipIfImmutable && ("CONFIRMED".equals(existingPayroll.getPayrollStatus())
+                    || "PAID".equals(existingPayroll.getPayrollStatus()))) {
+                return existingPayroll;
+            }
             throw new IllegalStateException("既に確定または支払済みの給与データは再計算・上書きできません。(状態: " + existingPayroll.getPayrollStatus() + ")");
         }
 
@@ -257,9 +309,12 @@ public class PayrollService {
         int over60OvertimeAllowance = PayrollCalculator.calculateMonthlyOver60OvertimeAllowance(monthlyOvertimeEntries);
         totalOvertimeAllowance = Math.addExact(totalOvertimeAllowance, over60OvertimeAllowance);
 
-        int grossPay = Math.addExact(
-                Math.addExact(Math.addExact(totalBasePay, totalNightAllowance), totalOvertimeAllowance),
-                Math.addExact(totalHolidayAllowance, totalTransportAllowance)
+        int grossPay = PayrollCalculator.calculateAndVerifyGrossPay(
+                totalBasePay,
+                totalNightAllowance,
+                totalOvertimeAllowance,
+                totalHolidayAllowance,
+                totalTransportAllowance
         );
 
         PayrollDto payroll = new PayrollDto();
@@ -350,7 +405,7 @@ public class PayrollService {
     /**
      * 給与確定ロック処理（帳簿の不変性を保証）
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void confirmPayroll(Long payrollId, PayrollConfirmRequestDto confirmDto) {
         // 階層型排他制御: Level 1 store_staff を先に獲得 (calculatePayrollForStaff と同一順序: store_staff -> payroll)
         PayrollDto preview = payrollMapper.findById(payrollId);
@@ -359,9 +414,9 @@ public class PayrollService {
         }
         payrollMapper.lockStoreStaffForUpdate(preview.getStoreStaffId());
 
-        // Level 2: payroll 行ロック
+        // Level 2: payroll 行ロックおよび職員ID一致の再検証
         PayrollDto existing = payrollMapper.findByIdForUpdate(payrollId);
-        if (existing == null) {
+        if (existing == null || !Objects.equals(preview.getStoreStaffId(), existing.getStoreStaffId())) {
             throw new IllegalArgumentException("存在しない給与データです。(ID: " + payrollId + ")");
         }
 
@@ -400,13 +455,16 @@ public class PayrollService {
             }
         }
 
-        payrollMapper.updatePayrollStatusConfirm(payrollId, com.example.kintai.global.common.TimeUtils.nowJst());
+        int updated = payrollMapper.updatePayrollStatusConfirm(payrollId, com.example.kintai.global.common.TimeUtils.nowJst());
+        if (updated == 0) {
+            throw new IllegalStateException("給与確定ステータスの更新に失敗しました。既に確定済か競合が発生しています。(ID: " + payrollId + ")");
+        }
     }
 
     /**
      * 給与支払確定処理 (Level 1: store_staff -> Level 2: payroll の階層型ロック保証)
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void payPayroll(Long payrollId) {
         // 階層型排他制御: Level 1 store_staff を先に獲得 (store_staff -> payroll)
         PayrollDto preview = payrollMapper.findById(payrollId);
@@ -415,9 +473,9 @@ public class PayrollService {
         }
         payrollMapper.lockStoreStaffForUpdate(preview.getStoreStaffId());
 
-        // Level 2: payroll 行ロック
+        // Level 2: payroll 行ロックおよび職員ID一致の再検証
         PayrollDto existing = payrollMapper.findByIdForUpdate(payrollId);
-        if (existing == null) {
+        if (existing == null || !Objects.equals(preview.getStoreStaffId(), existing.getStoreStaffId())) {
             throw new IllegalArgumentException("存在しない給与データです。(ID: " + payrollId + ")");
         }
 
@@ -430,6 +488,17 @@ public class PayrollService {
         if (updated == 0) {
             throw new IllegalStateException("給与支払ステータスの更新に失敗しました。既に支払済か競合が発生しています。(ID: " + payrollId + ")");
         }
+    }
+
+    /**
+     * 給与ヘッダー取得 (認可検証用軽量照会)
+     */
+    public PayrollDto getPayrollHeader(Long payrollId) {
+        PayrollDto payroll = payrollMapper.findById(payrollId);
+        if (payroll == null) {
+            throw new IllegalArgumentException("存在しない給与データです。(ID: " + payrollId + ")");
+        }
+        return payroll;
     }
 
     /**
@@ -459,6 +528,7 @@ public class PayrollService {
         summary.setBasePay(payroll.getBasePay());
         summary.setNightAllowance(payroll.getNightAllowance());
         summary.setOvertimeAllowance(payroll.getOvertimeAllowance());
+        summary.setHolidayAllowance(payroll.getHolidayAllowance());
         summary.setTransportAllowance(payroll.getTransportAllowance());
         summary.setGrossPay(payroll.getGrossPay());
         summary.setPayrollStatus(payroll.getPayrollStatus());
@@ -478,6 +548,7 @@ public class PayrollService {
             daily.setBasePay(d.getBasePay());
             daily.setNightAllowance(d.getNightAllowance());
             daily.setOvertimeAllowance(d.getOvertimeAllowance());
+            daily.setHolidayAllowance(d.getHolidayAllowance());
             daily.setTransportAmount(d.getTransportAmount());
 
             // 元勤怠データから打刻時刻情報を補完
