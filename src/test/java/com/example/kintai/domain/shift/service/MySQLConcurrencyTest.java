@@ -5,6 +5,9 @@ import com.example.kintai.domain.attendance.dto.AttendancePunchDto;
 import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
 import com.example.kintai.domain.attendance.service.AttendanceService;
 import com.example.kintai.domain.member.mapper.MemberMapper;
+import com.example.kintai.domain.payroll.dto.PayrollDailyDetailDto;
+import com.example.kintai.domain.payroll.dto.PayrollDto;
+import com.example.kintai.domain.payroll.mapper.PayrollMapper;
 import com.example.kintai.domain.shift.dto.ShiftDto;
 import com.example.kintai.domain.shift.mapper.ShiftMapper;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
@@ -167,6 +170,10 @@ class MySQLConcurrencyTest {
             try (var xml = ShiftMapper.class.getClassLoader().getResourceAsStream(mapperPath)) {
                 new XMLMapperBuilder(xml, config, mapperPath, config.getSqlFragments()).parse();
             }
+            String payrollMapperPath = "mapper/payroll/PayrollMapper.xml";
+            try (var xml = PayrollMapper.class.getClassLoader().getResourceAsStream(payrollMapperPath)) {
+                new XMLMapperBuilder(xml, config, payrollMapperPath, config.getSqlFragments()).parse();
+            }
             shiftSessions = new SqlSessionFactoryBuilder().build(config);
         }
 
@@ -275,6 +282,87 @@ class MySQLConcurrencyTest {
                 // After conn1 commits, conn2 acquires the lock immediately
                 assertThat(conn2Acquired.await(5, TimeUnit.SECONDS)).isTrue();
                 lockExecutor.shutdown();
+            }
+        }
+
+        @Test
+        @DisplayName("実MySQL上でDRAFT給与の再計算upsert時に既存payroll_idが返却され明細FKエラーが発生しないこと")
+        void realMySql_upsertPayrollReturnsExistingIdOnDraftRecalculation() {
+            try (var session = shiftSessions.openSession()) {
+                var mapper = session.getMapper(PayrollMapper.class);
+
+                PayrollDto first = new PayrollDto();
+                first.setStoreId(1L);
+                first.setStoreStaffId(1L);
+                first.setTargetYearMonth("2026-12");
+                first.setRangeStartDate(LocalDate.of(2026, 12, 1));
+                first.setRangeEndDate(LocalDate.of(2026, 12, 31));
+                first.setWorkDaysCount(1);
+                first.setTotalWorkMinutes(480);
+                first.setTotalNightMinutes(0);
+                first.setTotalOvertimeMinutes(0);
+                first.setAppliedHourlyWage(1200);
+                first.setAppliedTransportLimit(15000);
+                first.setBasePay(9600);
+                first.setNightAllowance(0);
+                first.setOvertimeAllowance(0);
+                first.setHolidayAllowance(0);
+                first.setTransportAllowance(500);
+                first.setGrossPay(10100);
+                first.setPayrollStatus("DRAFT");
+
+                mapper.upsertPayroll(first);
+                Long createdId = first.getPayrollId();
+                assertThat(createdId).isNotNull().isPositive();
+
+                PayrollDailyDetailDto detail = new PayrollDailyDetailDto();
+                detail.setPayrollId(createdId);
+                detail.setAttendanceId(1L);
+                detail.setWorkDate(LocalDate.of(2026, 12, 1));
+                detail.setAppliedHourlyWage(1200);
+                detail.setTotalBreakMinutes(60);
+                detail.setNetWorkMinutes(480);
+                detail.setNightWorkMinutes(0);
+                detail.setOvertimeMinutes(0);
+                detail.setNightOvertimeMinutes(0);
+                detail.setIsStatutoryHoliday(false);
+                detail.setBasePay(9600);
+                detail.setNightAllowance(0);
+                detail.setOvertimeAllowance(0);
+                detail.setHolidayAllowance(0);
+                detail.setTransportAmount(500);
+                mapper.insertPayrollDailyDetail(detail);
+
+                // Recalculate identical DRAFT row via ON DUPLICATE KEY UPDATE
+                PayrollDto recalc = new PayrollDto();
+                recalc.setStoreId(1L);
+                recalc.setStoreStaffId(1L);
+                recalc.setTargetYearMonth("2026-12");
+                recalc.setRangeStartDate(LocalDate.of(2026, 12, 1));
+                recalc.setRangeEndDate(LocalDate.of(2026, 12, 31));
+                recalc.setWorkDaysCount(1);
+                recalc.setTotalWorkMinutes(480);
+                recalc.setTotalNightMinutes(0);
+                recalc.setTotalOvertimeMinutes(0);
+                recalc.setAppliedHourlyWage(1200);
+                recalc.setAppliedTransportLimit(15000);
+                recalc.setBasePay(9600);
+                recalc.setNightAllowance(0);
+                recalc.setOvertimeAllowance(0);
+                recalc.setHolidayAllowance(0);
+                recalc.setTransportAllowance(500);
+                recalc.setGrossPay(10100);
+                recalc.setPayrollStatus("DRAFT");
+
+                mapper.upsertPayroll(recalc);
+                assertThat(recalc.getPayrollId()).isEqualTo(createdId);
+
+                mapper.deleteDailyDetailsByPayrollId(recalc.getPayrollId());
+                detail.setPayrollId(recalc.getPayrollId());
+                mapper.insertPayrollDailyDetail(detail);
+                assertThat(mapper.findDailyDetailsByPayrollId(createdId)).hasSize(1);
+
+                session.rollback();
             }
         }
     }

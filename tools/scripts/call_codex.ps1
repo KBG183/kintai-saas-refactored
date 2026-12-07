@@ -34,6 +34,12 @@ param(
     [switch]$VerboseOutput = $false,
 
     [Parameter(Mandatory = $false)]
+    [switch]$AllowShortTimeout = $false,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$AllowSlowVerify = $false,
+
+    [Parameter(Mandatory = $false)]
     [switch]$SummaryOutput = $false,
 
     [Parameter(Mandatory = $false)]
@@ -77,6 +83,8 @@ if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
 if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
 if ($Model) { $forward['Model'] = $Model }
 if ($VerboseOutput) { $forward['VerboseOutput'] = $true }
+if ($AllowShortTimeout) { $forward['AllowShortTimeout'] = $true }
+if ($AllowSlowVerify) { $forward['AllowSlowVerify'] = $true }
 if ($SummaryOutput) { $forward['SummaryOutput'] = $true }
 if ($NoAutoJsonContract) { $forward['NoAutoJsonContract'] = $true }
 if ($Phase -ne "Default") { $forward['Phase'] = $Phase }

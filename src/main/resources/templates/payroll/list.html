@@ -159,13 +159,19 @@
                                 statusBadge = '<span class="badge bg-primary">支払済</span>';
                             }
 
-                            const confirmBtn = isDraft
-                                ? `<button class="btn btn-sm btn-outline-success fw-bold btn-confirm" data-id="${item.payrollId}" data-gross="${item.grossPay}" data-name="${item.staffName}">確定</button>`
-                                : `<button class="btn btn-sm btn-outline-secondary" disabled>${isPaid ? '支払済' : '確定済'}</button>`;
+                            const safeName = escapeHtml(item.staffName);
+                            let actionBtn = '';
+                            if (isDraft) {
+                                actionBtn = `<button class="btn btn-sm btn-outline-success fw-bold btn-confirm" data-id="${item.payrollId}" data-gross="${item.grossPay}" data-name="${safeName}">確定</button>`;
+                            } else if (isConfirmed) {
+                                actionBtn = `<button class="btn btn-sm btn-outline-primary fw-bold btn-pay" data-id="${item.payrollId}" data-gross="${item.grossPay}" data-name="${safeName}">支払済処理</button>`;
+                            } else {
+                                actionBtn = `<button class="btn btn-sm btn-outline-secondary" disabled>支払済</button>`;
+                            }
 
                             return `
                                 <tr>
-                                    <td class="fw-bold">${item.staffName}</td>
+                                    <td class="fw-bold">${escapeHtml(item.staffName)}</td>
                                     <td>${statusBadge}</td>
                                     <td>${item.workDaysCount}日</td>
                                     <td>${formatMinutes(item.totalWorkMinutes)}</td>
@@ -180,7 +186,7 @@
                                     <td>
                                         <div class="btn-group">
                                             <button class="btn btn-sm btn-outline-primary btn-detail" data-id="${item.payrollId}">明細</button>
-                                            ${confirmBtn}
+                                            ${actionBtn}
                                         </div>
                                     </td>
                                 </tr>
@@ -192,6 +198,16 @@
                     .catch(err => {
                         tbody.innerHTML = `<tr><td colspan="13" class="py-4 text-danger">読み込みエラー: ${err}</td></tr>`;
                     });
+            }
+
+            function escapeHtml(value) {
+                if (value === null || value === undefined) return '';
+                return String(value)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
             }
 
             // イベントリスナー登録
@@ -227,6 +243,34 @@
                                 loadPayrollList();
                             } else {
                                 alert('確定エラー: ' + data.message);
+                            }
+                        })
+                        .catch(err => alert('通信エラー: ' + err));
+                    });
+                });
+
+                // 支払済処理ボタン
+                document.querySelectorAll('.btn-pay').forEach(btn => {
+                    btn.addEventListener('click', function () {
+                        const payrollId = this.getAttribute('data-id');
+                        const grossPay = parseInt(this.getAttribute('data-gross'));
+                        const staffName = this.getAttribute('data-name');
+
+                        if (!confirm(`【支払済処理の確認】\n対象: ${staffName} さん\n総支給額: ${grossPay.toLocaleString()}円\n\nこの給与を支払済に更新しますか？`)) {
+                            return;
+                        }
+
+                        fetch(`/api/payroll/${payrollId}/pay`, {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'}
+                        })
+                        .then(res => res.json())
+                        .then(data => {
+                            if (data.success) {
+                                alert(data.message || '支払済に更新されました。');
+                                loadPayrollList();
+                            } else {
+                                alert('支払処理エラー: ' + data.message);
                             }
                         })
                         .catch(err => alert('通信エラー: ' + err));

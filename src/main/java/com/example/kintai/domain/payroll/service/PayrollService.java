@@ -387,7 +387,7 @@ public class PayrollService {
                     continue;
                 }
                 int prevAccumulated = dayAccumulatedNet;
-                dayAccumulatedNet += att.getNetWorkMinutes();
+                dayAccumulatedNet = Math.addExact(dayAccumulatedNet, att.getNetWorkMinutes());
                 if (dayAccumulatedNet > 480) {
                     int dayOvertime = (prevAccumulated >= 480)
                             ? att.getNetWorkMinutes()

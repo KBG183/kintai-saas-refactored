@@ -136,6 +136,7 @@
             #{payrollStatus}
         )
         ON DUPLICATE KEY UPDATE
+            payroll_id = LAST_INSERT_ID(payroll_id),
             range_start_date = IF(payroll.payroll_status = 'DRAFT', VALUES(range_start_date), payroll.range_start_date),
             range_end_date = IF(payroll.payroll_status = 'DRAFT', VALUES(range_end_date), payroll.range_end_date),
             work_days_count = IF(payroll.payroll_status = 'DRAFT', VALUES(work_days_count), payroll.work_days_count),

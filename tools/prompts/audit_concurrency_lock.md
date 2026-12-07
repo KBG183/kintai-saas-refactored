@@ -16,6 +16,7 @@ Trace each changed transaction from its caller through the service method, MyBat
 ### 2. Transaction Boundaries & TOCTOU Prevention
 - [ ] `@Transactional` must be placed on Service-layer public methods (never Controllers or Mappers), and classes must not bypass AOP proxies via same-class self-invocation of `@Transactional` methods.
 - [ ] State checks (`DRAFT`/`CONFIRMED`, `PENDING`, active attendance) and overlap/duplicate checks must occur AFTER acquiring the pessimistic lock (`TOCTOU` prevention).
+- [ ] MyBatis `ON DUPLICATE KEY UPDATE` statements with `useGeneratedKeys="true"` must include `pk_col = LAST_INSERT_ID(pk_col)` when downstream child inserts depend on the generated/existing key.
 - [ ] Avoid external HTTP calls, file I/O, or slow operations while holding InnoDB row locks.
 
 ### 3. N+1 Queries & Tenant Scoping
