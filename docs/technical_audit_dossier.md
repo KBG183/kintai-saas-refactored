@@ -1,6 +1,6 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.5 (Day 5 シフト確定・一括確定・却下・悲観的ロック排他制御・Mode 2交差検証完了)  
+**文書バージョン**: v1.6 (Day 6 労働基準法第32条・第37条 週40時間超集計・法定休日月60時間除外・Mode 1前後多層監査完了)  
 **最終更新日**: 2026-12-03  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
@@ -211,6 +211,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-12-02<br>(Day 4 Mode 2 交差是正) | `ShiftController.java`, `ShiftService.java`, `ShiftMapper.xml`, `calendar.html`, `MySQLConcurrencyTest.java` | FullCalendar DTO/CSRF不整合、`storeId`未送信403、時刻パース500、日跨ぎ重複漏れ、法定休憩検証欠落、`split(";")` SQL構文失敗 | セッション主導認可・`X-XSRF-TOKEN`送信・`CalendarEventDto`整合、時刻・休憩法定検証、日跨ぎ重複判定、`ScriptUtils`導入、`ShiftServiceTest`拡充 | 2026-12-02<br>(Mode 2 Qwen/Claude/Antigravity) | **PASS** |
 | **High** | 2026-12-02<br>(QA統合・CI互換性是正) | `run_kintai_pipeline.ps1`, `call_codex.ps1`, `pre-commit`, `build.gradle`, `.github/workflows/ci.yml` | ラッパー引数転送欠落、`QUALITY_ENGINE_ROOT`未統一、Linux `pwsh` CI実行不可、BOM文字化け、Codex既定モデル不一致 | 全ラッパー引数転送・レガシー引数Fail-Closed、`QUALITY_ENGINE_ROOT`統一、Linux `pwsh`ゲート有効化、BOM除去・`[char]`退避、`gpt-6.2-sol`統一 | 2026-12-02<br>(決定論的ゲート・GitHub Actions) | **PASS** |
 | **High** | 2026-12-03<br>(Day 5 Mode 2 交差是正 DEFECT-D5-01 / DEFECT-D5-02) | `ShiftApiController.java`, `ShiftService.java`, `ShiftMapper.xml`, `SecurityConfig.java`, `ShiftServiceTest.java` | 一括確定未実装、夜勤跨ぎ取得漏れ、ロック前参照再利用TOCTOU、バッチ上限・決定論的昇順ロック欠落、`updateShiftReject`件数未検証 | `batchConfirmShifts`・`rejectShift`実装、`DATE_SUB`夜勤跨ぎ対応、`findByIdForUpdate`/`store_id`条件・`MAX_BATCH_CONFIRM_SIZE=100`・却下更新件数検証導入 | 2026-12-03<br>(Mode 2 Qwen/Claude/Antigravity) | **PASS** |
+| **High** | 2026-12-07<br>(Day 6 Mode 1 事前・事後交差是正 DEFECT-D6-01 / DEFECT-D6-02) | `PayrollCalculator.java`, `PayrollService.java`, `PayrollCalculatorTest.java`, `PayrollServiceTest.java` | 週40時間超過時間外の未実装、法定休日残業分数の詳細DTO残存、未整列入力・境界週繰越の未定義、必須項目欠損・負数実労働時間の無音除外、`int`加算オーバーフロー懸念 | `distributeWeeklyOvertimeMinutes`（独立`weekStartDay`・境界週繰越・インデックス保持整列）および`calculateMonthlyOver60OvertimeAllowance`実装、休日時間外0固定、欠損・負数時`IllegalStateException`遮断、`Math.addExact`全面適用 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
 
 ---
 
@@ -255,6 +256,9 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **33** | 2026-12-03 14:00 | Day 5 事前敵対的バンドル監査 | Local Qwen 27B (`think=off`, RTX 5070 Ti) | 210.85s | 7,288 | 8,392 | 40.7 tps | **PASS (事前3件解消)** | `(local-archive: day5_pre_audit_bundle)` |
 | **34** | 2026-12-03 14:20 | Day 5 決定論的品質ゲート全数通過 | Gradle 9.8.1 / JUnit 5 / Sanitization (138/138) | 71.00s | — | — | — | **PASS** | `BUILD SUCCESSFUL (9 tasks)` |
 | **35** | 2026-12-03 14:22 | Day 5 Mode 2 ローカル検証 | Gradle / Qwen 27B | — | — | — | — | **PASS (L1_LOCAL_ONLY)** | `audit/runs/20261203_052225_5260_7d49f093` |
+| **36** | 2026-12-07 14:56 | Day 6 事前設計 多層レビュー | Local Qwen 27B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 66.26s / 58.1s | 9,563 | 2,846 | 49.1 tps | **設計是正反映** | `audit/runs/20261207_145452_9328_codex_gpt-6.2-astra` |
+| **37** | 2026-12-07 15:09 | Day 6 事後差分 多層交差監査 | Local Qwen 27B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 190.69s / 29.5s | 11,941 | 8,763 | 47.5 tps | **P1 2件検出→是正** | `audit/runs/20261207_150551_17100_codex_gpt-6.2-astra` |
+| **38** | 2026-12-07 15:11 | Day 6 是正後 L1収束監査・決定論的検証 | Local Qwen 27B (`think=off`) / Gradle 9.8.1 | 117.52s | 7,069 | 5,599 | 49.2 tps | **PASS (Day6領域 0件)** | `(local-archive: 20261207_060955_6713418c)` |
 
 ### Day 5 指摘キューの実行履歴
 

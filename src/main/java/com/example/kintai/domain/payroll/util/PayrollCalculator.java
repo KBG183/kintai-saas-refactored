@@ -2,15 +2,38 @@ package com.example.kintai.domain.payroll.util;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 public final class PayrollCalculator {
+
+    public static final int DEFAULT_WEEKLY_STATUTORY_MINUTES = 2400;
+    public static final int DEFAULT_MONTHLY_OVERTIME_THRESHOLD_MINUTES = 3600;
 
     private PayrollCalculator() {}
 
     public record DateRange(LocalDate startDate, LocalDate endDate) {}
+
+    public record WeeklyWorkEntry(
+            LocalDate workDate,
+            int netWorkMinutes,
+            int dailyOvertimeMinutes,
+            boolean isStatutoryHoliday
+    ) {}
+
+    public record MonthlyOvertimeEntry(
+            int hourlyWage,
+            int overtimeMinutes,
+            boolean isStatutoryHoliday
+    ) {}
 
     public record DailyPayResult(
             int basePay,
@@ -127,6 +150,132 @@ public final class PayrollCalculator {
 
         int totalPay = basePay + holidayAllowance + nightAllowance + overtimeAllowance;
         return new DailyPayResult(basePay, nightAllowance, overtimeAllowance, nightOvertimeAllowance, holidayAllowance, effectiveNightOvertimeMinutes, totalPay);
+    }
+
+    /**
+     * 労働基準法第32条第1項および第37条に基づく週40時間（2,400分）超過の追加時間外労働分を算出
+     * 日次8時間超過分（dailyOvertimeMinutes）および法定休日労働（isStatutoryHoliday=true）を除外した通常労働時間を週単位で累積する。
+     */
+    public static List<Integer> distributeWeeklyOvertimeMinutes(
+            List<WeeklyWorkEntry> entries,
+            DayOfWeek weekStartDay
+    ) {
+        return distributeWeeklyOvertimeMinutes(entries, weekStartDay, DEFAULT_WEEKLY_STATUTORY_MINUTES, Collections.emptyMap());
+    }
+
+    /**
+     * 労働基準法第32条第1項および第37条に基づく週法定労働時間超過の追加時間外労働分を算出（境界週の繰越対応）
+     */
+    public static List<Integer> distributeWeeklyOvertimeMinutes(
+            List<WeeklyWorkEntry> entries,
+            DayOfWeek weekStartDay,
+            int weeklyLimitMinutes,
+            Map<LocalDate, Integer> initialWeeklyRegularMinutes
+    ) {
+        if (entries == null || weekStartDay == null) {
+            throw new IllegalArgumentException("勤怠一覧および週起算曜日は必須です。");
+        }
+        if (weeklyLimitMinutes <= 0) {
+            throw new IllegalArgumentException("週法定労働時間の上限は1分以上である必要があります。");
+        }
+
+        Map<LocalDate, Integer> weeklyRegularMap = new HashMap<>();
+        if (initialWeeklyRegularMinutes != null) {
+            for (Map.Entry<LocalDate, Integer> init : initialWeeklyRegularMinutes.entrySet()) {
+                if (init.getKey() == null || init.getValue() == null || init.getValue() < 0) {
+                    throw new IllegalArgumentException("境界週の繰越労働時間は0以上である必要があります。");
+                }
+                weeklyRegularMap.put(init.getKey(), init.getValue());
+            }
+        }
+
+        List<Integer> weeklyOvertimeList = new ArrayList<>(Collections.nCopies(entries.size(), 0));
+        List<Integer> sortedIndices = new ArrayList<>(entries.size());
+        for (int i = 0; i < entries.size(); i++) {
+            WeeklyWorkEntry entry = entries.get(i);
+            if (entry == null || entry.workDate() == null) {
+                throw new IllegalArgumentException("勤務日を含む勤怠エントリは必須です。");
+            }
+            if (entry.netWorkMinutes() < 0 || entry.dailyOvertimeMinutes() < 0) {
+                throw new IllegalArgumentException("労働時間および日次時間外労働時間は0以上である必要があります。");
+            }
+            if (entry.dailyOvertimeMinutes() > entry.netWorkMinutes()) {
+                throw new IllegalArgumentException("日次時間外労働時間が総実労働時間を超過することはできません。");
+            }
+            sortedIndices.add(i);
+        }
+        // 未整列入力でも時系列に正しく週次累積するため、元のインデックスを保持したまま勤務日昇順に整列
+        sortedIndices.sort((a, b) -> entries.get(a).workDate().compareTo(entries.get(b).workDate()));
+
+        for (int idx : sortedIndices) {
+            WeeklyWorkEntry entry = entries.get(idx);
+            if (entry.isStatutoryHoliday()) {
+                // 法定休日労働は休日割増(35%/60%)の対象であり、週40時間算定および週時間外加算から除外
+                weeklyOvertimeList.set(idx, 0);
+                continue;
+            }
+
+            LocalDate weekStart = entry.workDate().with(TemporalAdjusters.previousOrSame(weekStartDay));
+            int dailyRegularMinutes = entry.netWorkMinutes() - entry.dailyOvertimeMinutes();
+            int prevWeekly = weeklyRegularMap.getOrDefault(weekStart, 0);
+            int newWeekly = Math.addExact(prevWeekly, dailyRegularMinutes);
+            weeklyRegularMap.put(weekStart, newWeekly);
+
+            int weeklyAdditionalOvertime = 0;
+            if (newWeekly > weeklyLimitMinutes) {
+                weeklyAdditionalOvertime = (prevWeekly >= weeklyLimitMinutes)
+                        ? dailyRegularMinutes
+                        : (newWeekly - weeklyLimitMinutes);
+            }
+            weeklyOvertimeList.set(idx, weeklyAdditionalOvertime);
+        }
+
+        return weeklyOvertimeList;
+    }
+
+    /**
+     * 労働基準法第37条第1項但書に基づく月60時間（3,600分）超法定時間外労働の追加割増手当（+25%）を算出
+     * 法定休日労働（isStatutoryHoliday=true）は同但書に基づき算定対象から除外する。
+     */
+    public static int calculateMonthlyOver60OvertimeAllowance(List<MonthlyOvertimeEntry> entries) {
+        if (entries == null) {
+            throw new IllegalArgumentException("月次時間外労働一覧は必須です。");
+        }
+
+        int cumulativeOvertime = 0;
+        int over60OvertimeAllowance = 0;
+
+        for (MonthlyOvertimeEntry entry : entries) {
+            if (entry == null) {
+                throw new IllegalArgumentException("月次時間外労働エントリは必須です。");
+            }
+            if (entry.hourlyWage() < 0 || entry.overtimeMinutes() < 0) {
+                throw new IllegalArgumentException("時給および時間外労働時間は0以上である必要があります。");
+            }
+            if (entry.isStatutoryHoliday() || entry.overtimeMinutes() == 0) {
+                continue;
+            }
+            if (entry.hourlyWage() == 0) {
+                throw new IllegalArgumentException("時間外労働に対する契約時給は1円以上である必要があります。");
+            }
+
+            int prevCumulative = cumulativeOvertime;
+            cumulativeOvertime = Math.addExact(cumulativeOvertime, entry.overtimeMinutes());
+
+            if (cumulativeOvertime > DEFAULT_MONTHLY_OVERTIME_THRESHOLD_MINUTES) {
+                int excessInThisDay = (prevCumulative >= DEFAULT_MONTHLY_OVERTIME_THRESHOLD_MINUTES)
+                        ? entry.overtimeMinutes()
+                        : (cumulativeOvertime - DEFAULT_MONTHLY_OVERTIME_THRESHOLD_MINUTES);
+
+                int additionalAllowance = yenRound(
+                        BigDecimal.valueOf(entry.hourlyWage()).multiply(BigDecimal.valueOf(excessInThisDay)),
+                        240
+                );
+                over60OvertimeAllowance = Math.addExact(over60OvertimeAllowance, additionalAllowance);
+            }
+        }
+
+        return over60OvertimeAllowance;
     }
 
     /**

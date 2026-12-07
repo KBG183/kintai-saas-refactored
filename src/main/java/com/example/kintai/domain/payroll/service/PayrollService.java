@@ -6,6 +6,7 @@ import com.example.kintai.domain.payroll.dto.*;
 import com.example.kintai.domain.payroll.mapper.PayrollMapper;
 import com.example.kintai.domain.payroll.util.PayrollCalculator;
 import com.example.kintai.domain.payroll.util.PayrollExcelExporter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 
 @Service
@@ -26,15 +28,37 @@ public class PayrollService {
     private final AttendanceMapper attendanceMapper;
     // 就業規則上の法定休日（週1回）の曜日。事業所ごとの設定値（既定: 日曜）
     private final DayOfWeek statutoryHolidayDayOfWeek;
+    // 労働基準法第32条の週40時間算定における週起算曜日（既定: 日曜）
+    private final DayOfWeek weekStartDay;
+    private final int weeklyLimitMinutes;
 
     public PayrollService(
             PayrollMapper payrollMapper,
             AttendanceMapper attendanceMapper,
-            @Value("${kintai.payroll.statutory-holiday-day-of-week:SUNDAY}") DayOfWeek statutoryHolidayDayOfWeek
+            DayOfWeek statutoryHolidayDayOfWeek
+    ) {
+        this(
+                payrollMapper,
+                attendanceMapper,
+                statutoryHolidayDayOfWeek,
+                DayOfWeek.SUNDAY,
+                PayrollCalculator.DEFAULT_WEEKLY_STATUTORY_MINUTES
+        );
+    }
+
+    @Autowired
+    public PayrollService(
+            PayrollMapper payrollMapper,
+            AttendanceMapper attendanceMapper,
+            @Value("${kintai.payroll.statutory-holiday-day-of-week:SUNDAY}") DayOfWeek statutoryHolidayDayOfWeek,
+            @Value("${kintai.payroll.week-start-day:SUNDAY}") DayOfWeek weekStartDay,
+            @Value("${kintai.payroll.weekly-limit-minutes:2400}") int weeklyLimitMinutes
     ) {
         this.payrollMapper = payrollMapper;
         this.attendanceMapper = attendanceMapper;
         this.statutoryHolidayDayOfWeek = statutoryHolidayDayOfWeek;
+        this.weekStartDay = weekStartDay;
+        this.weeklyLimitMinutes = weeklyLimitMinutes;
     }
 
     public List<PayrollDto> getPayrollsByStoreAndMonth(Long storeId, String targetYearMonth) {
@@ -77,12 +101,67 @@ public class PayrollService {
             throw new IllegalStateException("未承認または打刻途中の勤怠が存在するため、給与計算を中断しました。(職員ID: " + staffId + ")");
         }
 
-        List<AttendanceDto> attendances = attendanceMapper.findCompletedAttendancesForStaffAndPeriod(staffId, startDate, endDate);
+        // 境界週の繰越通常労働時間（startDateより前の同一週分）を算出
+        LocalDate boundaryWeekStart = startDate.with(TemporalAdjusters.previousOrSame(weekStartDay));
+        Map<LocalDate, Integer> initialWeeklyRegularMinutes = new HashMap<>();
+        if (boundaryWeekStart.isBefore(startDate)) {
+            LocalDate boundaryEnd = startDate.minusDays(1);
+            int boundaryUnresolvedCount = payrollMapper.countUnresolvedAttendance(staffId, boundaryWeekStart, boundaryEnd);
+            if (boundaryUnresolvedCount > 0) {
+                throw new IllegalStateException("境界週の前期間に未承認または打刻途中の勤怠が存在するため、給与計算を中断しました。(職員ID: " + staffId + ")");
+            }
+            List<AttendanceDto> rawBoundaryAttendances = attendanceMapper.findCompletedAttendancesForStaffAndPeriod(
+                    staffId, boundaryWeekStart, boundaryEnd
+            );
+            List<AttendanceDto> boundaryFiltered = new ArrayList<>();
+            if (rawBoundaryAttendances != null) {
+                for (AttendanceDto att : rawBoundaryAttendances) {
+                    if (att != null && att.getWorkDate() != null
+                            && !att.getWorkDate().isBefore(boundaryWeekStart)
+                            && att.getWorkDate().isBefore(startDate)) {
+                        boundaryFiltered.add(att);
+                    }
+                }
+            }
+            List<AttendanceDto> preparedBoundary = prepareAttendancesWithDailyOvertime(boundaryFiltered);
+            int boundaryRegularMinutes = 0;
+            for (AttendanceDto att : preparedBoundary) {
+                if (!Boolean.TRUE.equals(att.getIsStatutoryHoliday())) {
+                    int net = (att.getNetWorkMinutes() != null) ? att.getNetWorkMinutes() : 0;
+                    int dailyOt = (att.getOvertimeMinutes() != null) ? att.getOvertimeMinutes() : 0;
+                    boundaryRegularMinutes = Math.addExact(boundaryRegularMinutes, Math.max(0, net - dailyOt));
+                }
+            }
+            if (boundaryRegularMinutes > 0) {
+                initialWeeklyRegularMinutes.put(boundaryWeekStart, boundaryRegularMinutes);
+            }
+        }
 
-        // 法定休日判定: 勤怠側のフラグ、または設定された法定休日の曜日に該当する勤務日を法定休日労働とみなす
+        List<AttendanceDto> rawAttendances = attendanceMapper.findCompletedAttendancesForStaffAndPeriod(staffId, startDate, endDate);
+        List<AttendanceDto> attendances = prepareAttendancesWithDailyOvertime(rawAttendances);
+
+        // 週40時間超過分の時間外労働を追加配分（法定休日労働は対象外）
+        List<PayrollCalculator.WeeklyWorkEntry> weeklyEntries = new ArrayList<>(attendances.size());
         for (AttendanceDto att : attendances) {
-            if (att.getWorkDate() != null && att.getWorkDate().getDayOfWeek() == statutoryHolidayDayOfWeek) {
-                att.setIsStatutoryHoliday(true);
+            int net = (att.getNetWorkMinutes() != null) ? att.getNetWorkMinutes() : 0;
+            int dailyOt = (att.getOvertimeMinutes() != null) ? att.getOvertimeMinutes() : 0;
+            weeklyEntries.add(new PayrollCalculator.WeeklyWorkEntry(
+                    att.getWorkDate(),
+                    net,
+                    dailyOt,
+                    Boolean.TRUE.equals(att.getIsStatutoryHoliday())
+            ));
+        }
+        List<Integer> weeklyAdditionalOvertime = PayrollCalculator.distributeWeeklyOvertimeMinutes(
+                weeklyEntries, weekStartDay, weeklyLimitMinutes, initialWeeklyRegularMinutes
+        );
+        for (int i = 0; i < attendances.size(); i++) {
+            AttendanceDto att = attendances.get(i);
+            if (Boolean.TRUE.equals(att.getIsStatutoryHoliday())) {
+                att.setOvertimeMinutes(0);
+            } else {
+                int baseOt = (att.getOvertimeMinutes() != null) ? att.getOvertimeMinutes() : 0;
+                att.setOvertimeMinutes(Math.addExact(baseOt, weeklyAdditionalOvertime.get(i)));
             }
         }
 
@@ -103,32 +182,7 @@ public class PayrollService {
         Set<LocalDate> workedDates = new HashSet<>();
 
         List<PayrollDailyDetailDto> detailsToInsert = new ArrayList<>();
-
-        // 分割勤務（Split Shift）対応: 同一日付の勤務をグルーピングし、1日8時間(480分)超過判定を日次累積で補正
-        Map<LocalDate, List<AttendanceDto>> attendancesByDate = new LinkedHashMap<>();
-        for (AttendanceDto att : attendances) {
-            attendancesByDate.computeIfAbsent(att.getWorkDate(), k -> new ArrayList<>()).add(att);
-        }
-
-        // 分割勤務の時間外労働時間の再配分
-        for (Map.Entry<LocalDate, List<AttendanceDto>> entry : attendancesByDate.entrySet()) {
-            List<AttendanceDto> dayList = entry.getValue();
-            // 出勤時刻順の厳密なソート保証 (ADV-002 欠陥是正)
-            dayList.sort(java.util.Comparator.comparing(AttendanceDto::getClockInAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
-            int dayAccumulatedNet = 0;
-            for (AttendanceDto att : dayList) {
-                int prevAccumulated = dayAccumulatedNet;
-                dayAccumulatedNet += att.getNetWorkMinutes();
-                if (dayAccumulatedNet > 480) {
-                    int dayOvertime = (prevAccumulated >= 480)
-                            ? att.getNetWorkMinutes()
-                            : (dayAccumulatedNet - 480);
-                    att.setOvertimeMinutes(dayOvertime);
-                } else {
-                    att.setOvertimeMinutes(0);
-                }
-            }
-        }
+        List<PayrollCalculator.MonthlyOvertimeEntry> monthlyOvertimeEntries = new ArrayList<>(attendances.size());
 
         for (AttendanceDto att : attendances) {
             LocalDate workDate = att.getWorkDate();
@@ -139,22 +193,19 @@ public class PayrollService {
             int hourlyWage = hourlyWageVal;
             uniqueWages.add(hourlyWage);
 
-            // 有効な契約時給 (1円以上の正数) を検証
-            if (hourlyWage <= 0) {
-                throw new IllegalStateException("勤務日 (" + workDate + ") の契約時給が無効です。(時給: " + hourlyWage + "円)");
-            }
-
             boolean isStatutoryHoliday = Boolean.TRUE.equals(att.getIsStatutoryHoliday());
-            int nightOvertime = (att.getOvertimeMinutes() > 0 && att.getNightWorkMinutes() > 0)
-                    ? Math.min(att.getOvertimeMinutes(), att.getNightWorkMinutes())
+            int nightMinutes = (att.getNightWorkMinutes() != null) ? att.getNightWorkMinutes() : 0;
+            int effectiveOvertime = isStatutoryHoliday ? 0 : att.getOvertimeMinutes();
+            int nightOvertime = (!isStatutoryHoliday && effectiveOvertime > 0 && nightMinutes > 0)
+                    ? Math.min(effectiveOvertime, nightMinutes)
                     : 0;
 
             // 6引数完全版日別計算（労基法第37条: 法定休日35%、休日深夜60%、時間外25%、深夜25%、深夜時間外50%）
             PayrollCalculator.DailyPayResult dailyPay = PayrollCalculator.calculateDailyPay(
                     hourlyWage,
                     att.getNetWorkMinutes(),
-                    att.getNightWorkMinutes(),
-                    att.getOvertimeMinutes(),
+                    nightMinutes,
+                    effectiveOvertime,
                     nightOvertime,
                     isStatutoryHoliday
             );
@@ -167,16 +218,16 @@ public class PayrollService {
                 int dailyTransport = (dailyTransportVal != null) ? dailyTransportVal : 0;
                 int remainingLimit = Math.max(0, transportLimit - totalTransportAllowance);
                 transportAmount = Math.min(dailyTransport, remainingLimit);
-                totalTransportAllowance += transportAmount;
+                totalTransportAllowance = Math.addExact(totalTransportAllowance, transportAmount);
             }
 
-            totalWorkMinutes += att.getNetWorkMinutes();
-            totalNightMinutes += att.getNightWorkMinutes();
-            totalOvertimeMinutes += att.getOvertimeMinutes();
-            totalBasePay += dailyPay.basePay();
-            totalNightAllowance += dailyPay.nightAllowance();
-            totalOvertimeAllowance += dailyPay.overtimeAllowance();
-            totalHolidayAllowance += dailyPay.holidayAllowance();
+            totalWorkMinutes = Math.addExact(totalWorkMinutes, att.getNetWorkMinutes());
+            totalNightMinutes = Math.addExact(totalNightMinutes, nightMinutes);
+            totalOvertimeMinutes = Math.addExact(totalOvertimeMinutes, effectiveOvertime);
+            totalBasePay = Math.addExact(totalBasePay, dailyPay.basePay());
+            totalNightAllowance = Math.addExact(totalNightAllowance, dailyPay.nightAllowance());
+            totalOvertimeAllowance = Math.addExact(totalOvertimeAllowance, dailyPay.overtimeAllowance());
+            totalHolidayAllowance = Math.addExact(totalHolidayAllowance, dailyPay.holidayAllowance());
 
             PayrollDailyDetailDto detail = new PayrollDailyDetailDto();
             detail.setAttendanceId(att.getAttendanceId());
@@ -184,8 +235,8 @@ public class PayrollService {
             detail.setAppliedHourlyWage(hourlyWage);
             detail.setTotalBreakMinutes(att.getTotalBreakMinutes());
             detail.setNetWorkMinutes(att.getNetWorkMinutes());
-            detail.setNightWorkMinutes(att.getNightWorkMinutes());
-            detail.setOvertimeMinutes(att.getOvertimeMinutes());
+            detail.setNightWorkMinutes(nightMinutes);
+            detail.setOvertimeMinutes(effectiveOvertime);
             detail.setNightOvertimeMinutes(dailyPay.nightOvertimeMinutes());
             detail.setIsStatutoryHoliday(isStatutoryHoliday);
             detail.setBasePay(dailyPay.basePay());
@@ -195,42 +246,21 @@ public class PayrollService {
             detail.setTransportAmount(transportAmount);
 
             detailsToInsert.add(detail);
+            monthlyOvertimeEntries.add(new PayrollCalculator.MonthlyOvertimeEntry(
+                    hourlyWage, effectiveOvertime, isStatutoryHoliday
+            ));
         }
 
         Integer appliedHourlyWage = (uniqueWages.size() == 1) ? uniqueWages.iterator().next() : null;
 
-        // 労働基準法第37条第1項但書: 月60時間超法定時間外労働割増 (25%追加加算 = 計50%割増、深夜重複時は計75%割増/175%支給)
-        // 累積3,600分 (60時間) を超える残業分に対して追加法定割増を算出（時給変更時も発生日の契約時給で正確に加算）
-        int cumulativeOvertime = 0;
-        int over60OvertimeAllowance = 0;
-        for (AttendanceDto att : attendances) {
-            int dayOvertime = (att.getOvertimeMinutes() != null) ? att.getOvertimeMinutes() : 0;
-            if (dayOvertime <= 0) continue;
-            // 法定休日労働は休日割増(35%)の対象であり、月60時間超の法定時間外累積に算入しない（割増の重複防止）
-            if (Boolean.TRUE.equals(att.getIsStatutoryHoliday())) continue;
+        // 労働基準法第37条第1項但書: 月60時間超法定時間外労働割増 (25%追加加算、法定休日労働は除外)
+        int over60OvertimeAllowance = PayrollCalculator.calculateMonthlyOver60OvertimeAllowance(monthlyOvertimeEntries);
+        totalOvertimeAllowance = Math.addExact(totalOvertimeAllowance, over60OvertimeAllowance);
 
-            Integer wageVal = payrollMapper.findHourlyWageForStaffOnDate(staffId, att.getWorkDate());
-            int wage = (wageVal != null) ? wageVal : 0;
-            if (wage <= 0) continue;
-
-            int prevCumulative = cumulativeOvertime;
-            cumulativeOvertime += dayOvertime;
-
-            if (cumulativeOvertime > 3600) {
-                int excessInThisDay = (prevCumulative >= 3600)
-                        ? dayOvertime
-                        : (cumulativeOvertime - 3600);
-
-                int additionalAllowance = PayrollCalculator.yenRound(
-                        java.math.BigDecimal.valueOf(wage).multiply(java.math.BigDecimal.valueOf(excessInThisDay)),
-                        240
-                );
-                over60OvertimeAllowance += additionalAllowance;
-            }
-        }
-        totalOvertimeAllowance += over60OvertimeAllowance;
-
-        int grossPay = totalBasePay + totalNightAllowance + totalOvertimeAllowance + totalHolidayAllowance + totalTransportAllowance;
+        int grossPay = Math.addExact(
+                Math.addExact(Math.addExact(totalBasePay, totalNightAllowance), totalOvertimeAllowance),
+                Math.addExact(totalHolidayAllowance, totalTransportAllowance)
+        );
 
         PayrollDto payroll = new PayrollDto();
         payroll.setStoreId(storeId);
@@ -262,6 +292,59 @@ public class PayrollService {
         }
 
         return payroll;
+    }
+
+    /**
+     * 勤怠一覧を日付・出勤時刻の昇順に整列し、法定休日判定および分割勤務の日次8時間超過再配分を行う
+     */
+    private List<AttendanceDto> prepareAttendancesWithDailyOvertime(List<AttendanceDto> rawAttendances) {
+        if (rawAttendances == null || rawAttendances.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<AttendanceDto> sorted = new ArrayList<>();
+        for (AttendanceDto att : rawAttendances) {
+            if (att == null || att.getWorkDate() == null || att.getNetWorkMinutes() == null) {
+                Long attId = (att != null) ? att.getAttendanceId() : null;
+                Long attStaffId = (att != null) ? att.getStoreStaffId() : null;
+                throw new IllegalStateException("完了勤怠に必須項目(勤務日または実労働時間)が欠損しています。(勤怠ID: " + attId + ", 職員ID: " + attStaffId + ")");
+            }
+            if (att.getNetWorkMinutes() < 0) {
+                throw new IllegalStateException("実労働時間が負数です。(勤怠ID: " + att.getAttendanceId() + ", 実労働分: " + att.getNetWorkMinutes() + ")");
+            }
+            if (att.getWorkDate().getDayOfWeek() == statutoryHolidayDayOfWeek) {
+                att.setIsStatutoryHoliday(true);
+            }
+            sorted.add(att);
+        }
+        sorted.sort(Comparator.comparing(AttendanceDto::getWorkDate)
+                .thenComparing(AttendanceDto::getClockInAt, Comparator.nullsLast(Comparator.naturalOrder())));
+
+        Map<LocalDate, List<AttendanceDto>> attendancesByDate = new LinkedHashMap<>();
+        for (AttendanceDto att : sorted) {
+            attendancesByDate.computeIfAbsent(att.getWorkDate(), k -> new ArrayList<>()).add(att);
+        }
+
+        for (List<AttendanceDto> dayList : attendancesByDate.values()) {
+            int dayAccumulatedNet = 0;
+            for (AttendanceDto att : dayList) {
+                if (Boolean.TRUE.equals(att.getIsStatutoryHoliday())) {
+                    att.setOvertimeMinutes(0);
+                    continue;
+                }
+                int prevAccumulated = dayAccumulatedNet;
+                dayAccumulatedNet += att.getNetWorkMinutes();
+                if (dayAccumulatedNet > 480) {
+                    int dayOvertime = (prevAccumulated >= 480)
+                            ? att.getNetWorkMinutes()
+                            : (dayAccumulatedNet - 480);
+                    att.setOvertimeMinutes(dayOvertime);
+                } else {
+                    att.setOvertimeMinutes(0);
+                }
+            }
+        }
+
+        return sorted;
     }
 
     /**
