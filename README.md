@@ -185,7 +185,9 @@ erDiagram
   - Windows (`powershell`) および Linux CI (`pwsh`) の双方で QA スクリプト契約・ローカル識別子（絶対パス・私設IP等）の混入を自動検査。
 
 ### 2. 5層ハイブリッドAI交差検証システム (5-Tier Hybrid AI Pipeline)
-自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 27B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`run_kintai_pipeline.ps1`）を運用しています。
+自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 27B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を運用しています。
+
+- **共通検証コアエンジン**: パイプラインのコア実装は別リポジトリ **[KBG183/universal-audit-core](https://github.com/KBG183/universal-audit-core)**（現適用基準コミット: `1b61daf`）として分離設計されており、本リポジトリは [project_manifest.json](project_manifest.json) と薄いラッパー群（`tools/scripts/`）を通じてドメイン固有ルールを注入する構成です。
 
 ```mermaid
 flowchart TD
