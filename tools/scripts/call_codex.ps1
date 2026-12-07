@@ -31,7 +31,21 @@ param(
     [string]$ReasoningEffort = "",
 
     [Parameter(Mandatory = $false)]
-    [switch]$VerboseOutput = $false
+    [switch]$VerboseOutput = $false,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$SummaryOutput = $false,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$NoAutoJsonContract = $false,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet("Default", "PreDesign", "PostDiff")]
+    [string]$Phase = "Default",
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet("None", "Shadow")]
+    [string]$TriageMode = "None"
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +77,10 @@ if ($PromptFile) { $forward['PromptFile'] = $PromptFile }
 if ($ContextFile) { $forward['ContextFile'] = $ContextFile }
 if ($Model) { $forward['Model'] = $Model }
 if ($VerboseOutput) { $forward['VerboseOutput'] = $true }
+if ($SummaryOutput) { $forward['SummaryOutput'] = $true }
+if ($NoAutoJsonContract) { $forward['NoAutoJsonContract'] = $true }
+if ($Phase -ne "Default") { $forward['Phase'] = $Phase }
+if ($TriageMode -ne "None") { $forward['TriageMode'] = $TriageMode }
 
 & $sharedScript @forward
 exit $LASTEXITCODE
