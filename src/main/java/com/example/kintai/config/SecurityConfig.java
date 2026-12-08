@@ -68,6 +68,9 @@ public class SecurityConfig {
                         // スタッフ専用の勤怠修正申請登録・本人履歴参照（OWNER権限経路より先に定義）
                         .requestMatchers(HttpMethod.POST, "/api/attendance/mod-request").hasRole("STAFF")
                         .requestMatchers(HttpMethod.GET, "/api/attendance/mod-requests/my").hasRole("STAFF")
+                        // スタッフ本人の給与一覧・明細参照（OWNER権限経路より先に定義）
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/my").hasRole("STAFF")
+                        .requestMatchers(HttpMethod.GET, "/api/payroll/*/detail").hasAnyRole("STAFF", "OWNER")
                         // オーナー専用エンドポイント（給与計算、勤怠修正承認、シフト確定、会員管理等）
                         .requestMatchers(
                                 "/payroll/**",

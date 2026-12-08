@@ -35,6 +35,24 @@ public class PayrollApiController {
     }
 
     /**
+     * スタッフ本人の給与一覧取得 (IDOR防御)
+     */
+    @GetMapping("/my")
+    public ResponseEntity<ApiResponse<List<PayrollDto>>> getMyPayrolls(
+            @RequestParam(name = "yearMonth", required = false) String yearMonth,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        if (userDetails == null || !"ROLE_STAFF".equals(userDetails.getRole()) || userDetails.getStoreStaffId() == null) {
+            throw new AccessDeniedException("スタッフ認証セッションが必要です。");
+        }
+        String canonicalYearMonth = (yearMonth != null && !yearMonth.isBlank())
+                ? PayrollExcelExporter.parseAndValidateYearMonth(yearMonth)
+                : null;
+        List<PayrollDto> list = payrollService.getPayrollsByStaff(userDetails.getStoreStaffId(), canonicalYearMonth);
+        return ResponseEntity.ok(ApiResponse.ok("本人の給与一覧を取得しました。", list));
+    }
+
+    /**
      * 月別給与一覧取得
      */
     @GetMapping("/list")
@@ -165,10 +183,12 @@ public class PayrollApiController {
             if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(payrollStoreId)) {
                 throw new AccessDeniedException("アクセス権限のない給与データです。");
             }
-        } else {
+        } else if ("ROLE_STAFF".equals(userDetails.getRole())) {
             if (userDetails.getStoreStaffId() == null || !userDetails.getStoreStaffId().equals(staffId)) {
                 throw new AccessDeniedException("アクセス権限のない給与データです。");
             }
+        } else {
+            throw new AccessDeniedException("アクセス権限のないロールです。");
         }
     }
 

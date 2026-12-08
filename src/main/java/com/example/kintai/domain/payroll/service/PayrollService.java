@@ -72,6 +72,17 @@ public class PayrollService {
     }
 
     /**
+     * スタッフ本人の給与一覧取得
+     */
+    public List<PayrollDto> getPayrollsByStaff(Long storeStaffId, String targetYearMonth) {
+        if (storeStaffId == null) {
+            throw new IllegalArgumentException("店舗スタッフIDが必須です。");
+        }
+        List<PayrollDto> list = payrollMapper.findPayrollsByStaff(storeStaffId, targetYearMonth);
+        return list != null ? list : Collections.emptyList();
+    }
+
+    /**
      * 月別給与の一括集計および計算 (Upsert)
      * 確定済み(CONFIRMED)または支払済み(PAID)の給与は不変性保護のためスキップし、集計サマリを返却する。
      */

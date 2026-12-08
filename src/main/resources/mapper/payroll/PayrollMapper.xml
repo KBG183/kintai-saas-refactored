@@ -36,6 +36,40 @@
         ORDER BY p.store_staff_id ASC
     </select>
 
+    <select id="findPayrollsByStaff" resultType="com.example.kintai.domain.payroll.dto.PayrollDto">
+        SELECT
+            p.payroll_id,
+            p.store_id,
+            p.store_staff_id,
+            m.name AS staff_name,
+            p.target_year_month,
+            p.range_start_date,
+            p.range_end_date,
+            p.work_days_count,
+            p.total_work_minutes,
+            p.total_night_minutes,
+            p.total_overtime_minutes,
+            p.applied_hourly_wage,
+            p.applied_transport_limit,
+            p.base_pay,
+            p.night_allowance,
+            p.overtime_allowance,
+            p.holiday_allowance,
+            p.transport_allowance,
+            p.gross_pay,
+            p.payroll_status,
+            p.confirmed_at,
+            p.paid_at
+        FROM payroll p
+        JOIN store_staff ss ON p.store_staff_id = ss.store_staff_id
+        JOIN member m ON ss.member_id = m.member_id
+        WHERE p.store_staff_id = #{storeStaffId}
+        <if test="targetYearMonth != null and targetYearMonth != ''">
+          AND p.target_year_month = #{targetYearMonth}
+        </if>
+        ORDER BY p.target_year_month DESC, p.payroll_id DESC
+    </select>
+
     <select id="findById" resultType="com.example.kintai.domain.payroll.dto.PayrollDto">
         SELECT
             p.payroll_id,

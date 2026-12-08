@@ -17,6 +17,11 @@ public interface PayrollMapper {
             @Param("targetYearMonth") String targetYearMonth
     );
 
+    List<PayrollDto> findPayrollsByStaff(
+            @Param("storeStaffId") Long storeStaffId,
+            @Param("targetYearMonth") String targetYearMonth
+    );
+
     PayrollDto findById(@Param("payrollId") Long payrollId);
 
     PayrollDto findByIdForUpdate(@Param("payrollId") Long payrollId);

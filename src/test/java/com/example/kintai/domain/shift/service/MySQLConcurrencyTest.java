@@ -369,5 +369,67 @@ class MySQLConcurrencyTest {
                 session.rollback();
             }
         }
+
+        @Test
+        @DisplayName("findPayrollsByStaffが店舗・スタッフ単位で隔離し月別フィルタと降順ソートを行うこと")
+        void findPayrollsByStaff_enforcesIsolationMonthFilterAndDescendingOrder() {
+            try (var session = shiftSessions.openSession(false)) {
+                PayrollMapper mapper = session.getMapper(PayrollMapper.class);
+
+                PayrollDto staff1Nov = buildDraftPayroll(1L, 1L, "2026-11",
+                        LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30), 9600);
+                PayrollDto staff1Dec = buildDraftPayroll(1L, 1L, "2026-12",
+                        LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 10800);
+                PayrollDto staff3SameStoreDec = buildDraftPayroll(1L, 3L, "2026-12",
+                        LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 12000);
+                PayrollDto staff2OtherStoreDec = buildDraftPayroll(2L, 2L, "2026-12",
+                        LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 13200);
+
+                mapper.upsertPayroll(staff1Nov);
+                mapper.upsertPayroll(staff1Dec);
+                mapper.upsertPayroll(staff3SameStoreDec);
+                mapper.upsertPayroll(staff2OtherStoreDec);
+
+                List<PayrollDto> allForStaff1 = mapper.findPayrollsByStaff(1L, null);
+                assertThat(allForStaff1)
+                        .extracting(PayrollDto::getPayrollId, PayrollDto::getTargetYearMonth)
+                        .containsExactly(
+                                org.assertj.core.groups.Tuple.tuple(staff1Dec.getPayrollId(), "2026-12"),
+                                org.assertj.core.groups.Tuple.tuple(staff1Nov.getPayrollId(), "2026-11")
+                        );
+
+                List<PayrollDto> novForStaff1 = mapper.findPayrollsByStaff(1L, "2026-11");
+                assertThat(novForStaff1)
+                        .extracting(PayrollDto::getPayrollId, PayrollDto::getStoreStaffId)
+                        .containsExactly(org.assertj.core.groups.Tuple.tuple(staff1Nov.getPayrollId(), 1L));
+
+                session.rollback();
+            }
+        }
+
+        private static PayrollDto buildDraftPayroll(
+                Long storeId, Long storeStaffId, String yearMonth,
+                LocalDate start, LocalDate end, int grossPay) {
+            PayrollDto dto = new PayrollDto();
+            dto.setStoreId(storeId);
+            dto.setStoreStaffId(storeStaffId);
+            dto.setTargetYearMonth(yearMonth);
+            dto.setRangeStartDate(start);
+            dto.setRangeEndDate(end);
+            dto.setWorkDaysCount(1);
+            dto.setTotalWorkMinutes(480);
+            dto.setTotalNightMinutes(0);
+            dto.setTotalOvertimeMinutes(0);
+            dto.setAppliedHourlyWage(1200);
+            dto.setAppliedTransportLimit(15000);
+            dto.setBasePay(grossPay);
+            dto.setNightAllowance(0);
+            dto.setOvertimeAllowance(0);
+            dto.setHolidayAllowance(0);
+            dto.setTransportAllowance(0);
+            dto.setGrossPay(grossPay);
+            dto.setPayrollStatus("DRAFT");
+            return dto;
+        }
     }
 }
