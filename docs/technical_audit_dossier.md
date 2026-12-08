@@ -1,6 +1,6 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.9 (Day 9 勤怠修正申請・承認ワークフロー・DRAFT給与再計算連動・Mode 1前後多層監査完了)  
+**文書バージョン**: v1.10 (Day 10 多層AI全域交差検証・LABベンチマーク実測・最終ポートフォリオ/デモ環境整備完了)  
 **最終更新日**: 2026-12-08  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
@@ -273,6 +273,20 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **46** | 2026-12-08 11:17 | Day 9 事後差分 L2多層交差監査 | 5-Tier Hybrid (Qwen 35B / Claude 5.5 / Codex) | 148.0s | — | — | — | **P1/Medium 5件検出→是正** | `audit/runs/20261208_021508_11248_fc7d7f07` |
 | **47** | 2026-12-08 11:20 | Day 9 是正後 L0+L1収束検証 | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 6.21s (L1) / 50.0s (L0) | 14,303 | 22 | 75.7 tps | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_112036_12152_qwen_qwen4-35b-96k_latest` |
 | **48** | 2026-12-08 11:42 | Day 9 後続改善・統合検証 (L0+ローカルQwen) | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 4.78s (L1) / 76.0s (L0) | 10,800 | 22 | 77.8 tps | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_114241_20504_qwen_qwen4-35b-96k_latest` |
+| **49** | 2026-12-08 11:58 | Day 10 決定論的ゲート・デモパッケージ検証 | Gradle 9.8.1 (`check` / `bootJar`) | 54.0s / 8.0s | — | — | — | **PASS (L0 10 tasks)** | `BUILD SUCCESSFUL` |
+| **50** | 2026-12-08 11:58 | Day 10 LAB ベンチマーク実測 (8件) | Local Qwen 35B (`qwen4-35b-96k:latest`, `think=off`) | 29.92s (Avg 3.74s) | 13,470 | 799 | — | **Recall 100% / FP 25%** | `audit/runs/20261208_115809_lab_benchmark` |
+| **51** | 2026-12-08 12:03 | Day 10 全域 L2 1-Shot 交差検証 | 5-Tier Hybrid (Qwen 35B / Claude 5.5 / Codex) | 292.0s | — | — | — | **PASS (P0/P1 0件, Advisory 0件)** | `audit/runs/20261208_025855_6012_f9d98257` |
+
+### LAB (Local Auditor Benchmark) 実測結果 (Day 10)
+
+固定8件のマイクロフィクスチャ（既知欠陥4件＋クリーン4件）に対するローカルモデル（`qwen4-35b-96k:latest`, `think=off`）の定量計測結果は以下の通りである。
+
+| 指標 | 実測値 | 内訳・備考 |
+|---|---:|---|
+| **検出率 (Recall)** | **100%** | `TP=4`, `FN=0`（IDOR / 労基法37条 / TOCTOUロック順序 / MyBatis SQLi 全件検出） |
+| **誤検出率 (FP Rate)** | **25%** | `FP=1` (`LAB-06`), `TN=3` |
+| **所要時間** | **29.92s** | 平均 `3.74s / 件` |
+| **入出力トークン** | **13,470 / 799** | 入力合計 `13,470`, 出力合計 `799` |
 
 ### Day 5 指摘キューの実行履歴
 
