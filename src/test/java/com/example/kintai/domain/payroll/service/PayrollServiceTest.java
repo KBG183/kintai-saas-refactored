@@ -432,4 +432,35 @@ class PayrollServiceTest {
         assertThat(payroll.getGrossPay()).isEqualTo(sumOfComponents);
         assertThat(payroll.getGrossPay()).isEqualTo(8449);
     }
+
+    @Test
+    @DisplayName("recalculateDraftPayrollsImpactedByDate: 対象DRAFT給与を再計算し、未処理勤怠残存時はスキップする")
+    void recalculateDraftPayrollsImpactedByDate_recalculatesWhenCleanAndSkipsWhenUnresolved() {
+        PayrollDto draft = new PayrollDto();
+        draft.setPayrollId(77L);
+        draft.setStoreId(STORE_ID);
+        draft.setStoreStaffId(STAFF_ID);
+        draft.setTargetYearMonth("2026-12");
+        draft.setRangeStartDate(START);
+        draft.setRangeEndDate(END);
+        draft.setPayrollStatus("DRAFT");
+
+        when(payrollMapper.findDraftPayrollsImpactedByDate(STAFF_ID, TUESDAY)).thenReturn(List.of(draft));
+        when(payrollMapper.countUnresolvedAttendance(eq(STAFF_ID), any(), any())).thenReturn(0);
+        when(payrollMapper.findByStaffAndMonthForUpdate(STAFF_ID, "2026-12")).thenReturn(draft);
+        when(attendanceMapper.findCompletedAttendancesForStaffAndPeriod(eq(STAFF_ID), any(), any())).thenReturn(List.of());
+
+        service.recalculateDraftPayrollsImpactedByDate(STAFF_ID, TUESDAY);
+
+        verify(payrollMapper).upsertPayroll(any(PayrollDto.class));
+
+        // 未処理勤怠が残存している場合は再計算をスキップする
+        org.mockito.Mockito.reset(payrollMapper);
+        when(payrollMapper.findDraftPayrollsImpactedByDate(STAFF_ID, TUESDAY)).thenReturn(List.of(draft));
+        when(payrollMapper.countUnresolvedAttendance(STAFF_ID, START, END)).thenReturn(1);
+
+        service.recalculateDraftPayrollsImpactedByDate(STAFF_ID, TUESDAY);
+
+        verify(payrollMapper, never()).upsertPayroll(any(PayrollDto.class));
+    }
 }

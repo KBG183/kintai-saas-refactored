@@ -40,7 +40,11 @@ class CrossStoreIdorTest {
     void setUp() {
         attendanceMapper = mock(AttendanceMapper.class);
         memberMapper = mock(MemberMapper.class);
-        AttendanceService attendanceService = new AttendanceService(attendanceMapper, memberMapper);
+        AttendanceService attendanceService = new AttendanceService(
+                attendanceMapper,
+                memberMapper,
+                mock(com.example.kintai.domain.payroll.service.PayrollService.class)
+        );
         AttendanceApiController controller = new AttendanceApiController(attendanceService);
 
         mockMvc = MockMvcBuilders.standaloneSetup(controller)

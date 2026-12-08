@@ -215,6 +215,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-12-07<br>(Day 7 Mode 1 事前・事後交差是正 DEFECT-D7-01 / DEFECT-D7-02) | `PayrollService.java`, `PayrollMapper.xml`, `PayrollApiController.java`, `PayrollController.java`, `PayrollCalculator.java`, `list.html` | 一括バッチ昇順ロック欠落・確定済全件ロールバック、修正申請`PENDING`未処理ガード漏れ、`READ_COMMITTED`スナップショット乖離、`pay`エンドポイント・`1L`フォールバック・`holidayAllowance`表示欠落 | `findBatchTargetStaffIds`昇順取得・`CONFIRMED`/`PAID`スキップ(`PayrollBatchResultDto`)、`Isolation.READ_COMMITTED`適用、`attendance_mod_request`未処理ガード追加、`confirmPayroll`更新件数検証、`/pay`追加・`ROLE_OWNER`境界厳格化、`holidayAllowance`・`PAID`UI反映 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
 | **High** | 2026-12-08<br>(Day 8 Mode 1 事前・事後交差是正) | `PayrollExcelExporter.java`, `PayrollApiController.java`, `PayrollService.java`, `PayrollExcelExporterTest.java`, `PayrollApiControllerTest.java`, `qa-profile.json` | 休日手当列・`PAID`状態表示・適用時給・合計`SUM`行・空リスト処理の欠落、数式インジェクション・シート名制約未検証、詳細取得の存在オラクル、`Long`ID精度劣化・32,767文字超過 | 16列`LedgerColumn`化・`PAID`/`CONFIRMED`/`DRAFT`分岐・`SUM`数式評価・空行対応、先頭記号`'`退避＋32,767文字上限制御、`yearMonth`厳格検証・`Content-Disposition`二重化・存在オラクル403統一、`Long`文字列出力・JUnit 5/MockMvc網羅 | 2026-12-08<br>(Mode 1 Qwen35B/Claude/Codex) | **PASS** |
 | **High** | 2026-12-08<br>(Day 9 Mode 1 事前・事後交差是正 DEFECT-D9-01 / DEFECT-D9-02) | `AttendanceService.java`, `PayrollService.java`, `AttendanceApiController.java`, `SecurityConfig.java`, `AttendanceMapper.xml`, `PayrollMapper.xml`, `mod-list.html` | 承認後の`DRAFT`給与再計算連動欠落、申請・本人履歴・決裁パスの認可境界未分離、二重承認CAS・自己承認・欠損勤怠ガード不足、休憩省略時の残業分数不整合、`AccessDeniedException`内部ID露出、UI XSS/CSRF未対応 | `afterCommit`＋`REQUIRES_NEW`による境界週含む`DRAFT`給与再計算連動、`SecurityConfig`先勝ち順序＋`@PreAuthorize`＋`/my`セッション固定、CAS先行更新・自己承認遮断・重複`PENDING`検証、`effectiveOvertimeMinutes`補正、ID露出除去、`escapeHtml`＋`X-XSRF-TOKEN`実装・JUnit 5/MockMvc検証 | 2026-12-08<br>(Mode 1 Qwen35B/Claude/Codex) | **PASS** |
+| **High** | 2026-12-08<br>(Day 9 後続改善 DEFECT-INFRA-03) | `AttendanceService.java`, `AttendancePayrollAfterCommitIT.java`, `PayrollServiceTest.java`, `call_qwen.ps1`, `test_wrapper_contract_gate.ps1`, `bundle_diff_context.ps1`, `build.gradle` | 2引数コンストラクタ`null`許容、実体`afterCommit`労基法37条再計算結合テスト未整備、`-NoContract`引数転送不整合、`git diff`限定によるService文脈断絶、`finding_queue.json`のGradle検査漏れ | 単一3引数DI強制、`TransactionTemplate`+実体`PayrollService`労基法37条結合検証、`-NoContract`直接呼出＋`test_wrapper_contract_gate.ps1`追加、変更コアService全文補完(`CHANGED_CORE_FULL_CONTEXT`)、`verifyZeroKorean`対象拡張 | 2026-12-08<br>(Qwen/Codex・ローカル検証) | **PASS** |
 
 ---
 
@@ -271,6 +272,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **45** | 2026-12-08 11:14 | Day 9 事前設計 多層レビュー | Local Qwen 35B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 27.38s / 35.7s | 1,810 | 2,171 | 82.2 tps | **設計是正反映** | `audit/runs/20261208_111428_10216_qwen_qwen4-35b-96k_latest` |
 | **46** | 2026-12-08 11:17 | Day 9 事後差分 L2多層交差監査 | 5-Tier Hybrid (Qwen 35B / Claude 5.5 / Codex) | 148.0s | — | — | — | **P1/Medium 5件検出→是正** | `audit/runs/20261208_021508_11248_fc7d7f07` |
 | **47** | 2026-12-08 11:20 | Day 9 是正後 L0+L1収束検証 | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 6.21s (L1) / 50.0s (L0) | 14,303 | 22 | 75.7 tps | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_112036_12152_qwen_qwen4-35b-96k_latest` |
+| **48** | 2026-12-08 11:42 | Day 9 後続改善・統合検証 (L0+ローカルQwen) | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 4.78s (L1) / 76.0s (L0) | 10,800 | 22 | 77.8 tps | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_114241_20504_qwen_qwen4-35b-96k_latest` |
 
 ### Day 5 指摘キューの実行履歴
 
@@ -285,6 +287,9 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | `20261203_052026_27180_36aa24b8` | L4_QUEUE_LOCKED | FAIL | 3 |
 | `20261203_054231_29256_12bc8a38` | L1_LOCAL_ONLY | FAIL | 1 |
 | `20261208_021508_11248_fc7d7f07` | L4_QUEUE_LOCKED | FAIL | 5 |
+| `20261208_023117_23252_fc7360f8` | L1_LOCAL_ONLY | FAIL | 1 |
+| `20261208_023348_26548_4ee160a6` | L1_LOCAL_ONLY | FAIL | 2 |
+| `20261208_023726_26720_f73d4c20` | L1_LOCAL_ONLY | FAIL | 3 |
 
 ---
 

@@ -40,13 +40,15 @@ class AttendanceServiceTest {
 
     private AttendanceMapper attendance;
     private MemberMapper members;
+    private PayrollService payrollService;
     private AttendanceService service;
 
     @BeforeEach
     void setUp() {
         attendance = mock(AttendanceMapper.class);
         members = mock(MemberMapper.class);
-        service = new AttendanceService(attendance, members);
+        payrollService = mock(PayrollService.class);
+        service = new AttendanceService(attendance, members, payrollService);
         when(attendance.findStoreIdByStaffId(STAFF)).thenReturn(STORE);
     }
 

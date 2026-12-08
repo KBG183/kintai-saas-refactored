@@ -87,6 +87,10 @@ $runnerParams = @{
     TimeoutSeconds = $TimeoutSeconds
     ThinkLevel     = $ThinkLevel
 }
+if ($NoContract) {
+    $runnerParams["RequireJson"] = $false
+    $runnerParams["NoContract"] = $true
+}
 if (-not [string]::IsNullOrWhiteSpace($Model)) { $runnerParams["Model"] = $Model }
 if ($effectivePrompt) { $runnerParams["Prompt"] = $effectivePrompt }
 if ($effectivePromptFile) { $runnerParams["PromptFile"] = $effectivePromptFile }
@@ -94,7 +98,7 @@ if ($effectiveSystem) { $runnerParams["SystemPrompt"] = $effectiveSystem }
 if ($Quiet) { $runnerParams["Quiet"] = $true }
 
 try {
-    & powershell -ExecutionPolicy Bypass -File $unifiedRunner @runnerParams
+    & $unifiedRunner @runnerParams
     exit $LASTEXITCODE
 } finally {
     if ($tempPromptFile -and (Test-Path -LiteralPath $tempPromptFile)) {

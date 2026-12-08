@@ -17,6 +17,9 @@ param(
     [Parameter(Mandatory = $false)]
     [bool]$RequireJson = $true,
 
+    [Parameter(Mandatory = $false)]
+    [switch]$NoContract,
+
     # Legacy wrapper-only options absorbed for backward compatibility
     [Parameter(Mandatory = $false)]
     [ValidateSet("off", "low", "medium", "xhigh")]
@@ -65,6 +68,7 @@ $forward = @{
     ProjectRoot = $ProjectRoot
     RequireJson = $effectiveRequireJson
 }
+if ($NoContract) { $forward['NoContract'] = $true }
 
 $sharedParams = (Get-Command -Name $sharedScript).Parameters
 for ($i = 0; $i -lt $RemainingArgs.Count; $i++) {

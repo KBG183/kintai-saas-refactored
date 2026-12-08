@@ -1,6 +1,6 @@
 {
     "schema_version":  "1.0",
-    "updated_utc":  "2026-12-08T02:17:36.2129722Z",
+    "updated_utc":  "2026-12-08T02:39:24.3698922Z",
     "items":  [
                   {
                       "id":  "F-20261203050454-3A69F8",
@@ -191,7 +191,7 @@
                       "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
                       "line":  390,
                       "rule":  "IDOR-ERROR-LEAK",
-                      "evidence":  "AccessDeniedException message exposes another store's storeId; cross-tenant identifier leak in error response.",
+                      "evidence":  "AccessDeniedException message exposes another store\u0027s storeId; cross-tenant identifier leak in error response.",
                       "source_run_id":  "20261208_021508_11248_fc7d7f07",
                       "created_utc":  "2026-12-08T02:17:36.2042253Z",
                       "resolution_evidence":  "Removed internal storeId from AccessDeniedException in AttendanceService.reviewModification and AttendanceApiController.getModRequests",
@@ -248,6 +248,84 @@
                       "created_utc":  "2026-12-08T02:17:36.2092442Z",
                       "resolution_evidence":  "Scoped duplicate PENDING check to attendanceId when specified (supporting split shifts) and (work_date, attendance_id IS NULL) otherwise under store_staff FOR UPDATE lock",
                       "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208023319-F3DDF0",
+                      "status":  "RESOLVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/test/java/com/example/kintai/domain/attendance/service/AttendancePayrollAfterCommitIT.java",
+                      "line":  89,
+                      "rule":  "ART37-TEST-COVERAGE",
+                      "evidence":  "The test verifies that recalculation is triggered but does not assert the correctness of Article 37 premium rates (overtime 25%, night 25%, holiday 35%, \u003e60h monthly 50%, and their overlaps) within the recalculated payroll. No integration-level assertion confirms statutory compliance after the attendance-modification-triggered recalculation path.",
+                      "source_run_id":  "20261208_023117_23252_fc7360f8",
+                      "created_utc":  "2026-12-08T02:33:19.3023970Z",
+                      "resolution_evidence":  "Updated AttendancePayrollAfterCommitIT to spy real PayrollService and assert recalculated Article 37 overtime (25%), night (25%), basePay, and grossPay amounts after commit",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208023550-425E6C",
+                      "status":  "RESOLVED",
+                      "severity":  "P1",
+                      "file":  "src/test/java/com/example/kintai/domain/attendance/service/AttendanceServiceTest.java",
+                      "line":  49,
+                      "rule":  "contract-mismatch-constructor",
+                      "evidence":  "The two-argument constructor in AttendanceService now sets payrollService to null. If reviewModification triggers the afterCommit callback that calls payrollService.recalculateDraftPayrollsImpactedByDate(), any test exercising the APPROVE path through this constructor will hit a NullPointerException at commit time. The new integration test (AttendancePayrollAfterCommitIT) correctly uses the three-argument constructor, but existing unit tests using the two-argument form may silently regress if they exercise the approval flow.",
+                      "source_run_id":  "20261208_023348_26548_4ee160a6",
+                      "created_utc":  "2026-12-08T02:35:50.4626424Z",
+                      "resolution_evidence":  "Removed two-argument constructor from AttendanceService so single 3-arg constructor enforces non-null PayrollService, and updated AttendanceServiceTest to pass mock PayrollService",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208023550-0C3849",
+                      "status":  "RESOLVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/test/java/com/example/kintai/domain/attendance/service/AttendancePayrollAfterCommitIT.java",
+                      "line":  130,
+                      "rule":  "ART37-TEST-COVERAGE",
+                      "evidence":  "The integration test only verifies overtime (25%) and night (25%) premiums. Statutory holiday work (+35%), the \u003e60h monthly accumulator (+50%), split-shift daily aggregation across multiple records, and all overlap combinations (holiday+night=1.60x, overtime\u003e60h+night=1.75x) from the Art. 37 premium rate matrix are untested in this changeset.",
+                      "source_run_id":  "20261208_023348_26548_4ee160a6",
+                      "created_utc":  "2026-12-08T02:35:50.4690312Z",
+                      "resolution_evidence":  "Added triggersRealHolidayNightAndOver60RecalculationAfterCommit verifying statutory holiday (35%), holiday+night (60%), and monthly \u003e60h overtime exclusion/addition",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208023924-9279B3",
+                      "status":  "WAIVED",
+                      "severity":  "P1",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  50,
+                      "rule":  "TOCTOU-PREVENTION",
+                      "evidence":  "The reviewModification flow (exercised by the new integration test) reads mod-request state via findModRequestById and updates it via updateModRequestReview without acquiring lockStoreStaffForUpdate first. The CAS guard on approval_status=\u0027PENDING\u0027 in the XML prevents double-approval but does not serialize concurrent payroll recalculation or attendance mutations against the same store_staff, violating invariant 1.1 (parent store_staff lock before child entity writes).",
+                      "source_run_id":  "20261208_023726_26720_f73d4c20",
+                      "created_utc":  "2026-12-08T02:39:24.3558329Z",
+                      "resolution_evidence":  "",
+                      "waive_reason":  "False positive due to delta diff context: AttendanceService.java:411 already acquires lockStoreStaffForUpdate(req.getStoreStaffId()) and re-reads findModRequestById before any mutation; also asserted lockStoreStaffForUpdate in AttendancePayrollAfterCommitIT."
+                  },
+                  {
+                      "id":  "F-20261208023924-E441F7",
+                      "status":  "WAIVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  50,
+                      "rule":  "IDOR-REVIEW-STORE-OWNERSHIP",
+                      "evidence":  "The controller (AttendanceApiController line 148) passes only modRequestId and reviewerId to reviewModification without a storeId. The service must internally verify that the modification request belongs to a store owned by the reviewer (via findStoreIdByStaffId on the request\u0027s staff, then comparing against the reviewer\u0027s store). If this check is absent, an authenticated OWNER of Store A could approve/reject a mod-request belonging to Store B by guessing the modRequestId — a classic IDOR. The test stubs memberMapper.findStoreIdByOwnerMemberId(30L) → 21L, suggesting the check exists, but the full service implementation is not visible in the diff to confirm.",
+                      "source_run_id":  "20261208_023726_26720_f73d4c20",
+                      "created_utc":  "2026-12-08T02:39:24.3558329Z",
+                      "resolution_evidence":  "",
+                      "waive_reason":  "False positive due to delta diff context: AttendanceService.java:393-396 already verifies memberMapper.findStoreIdByOwnerMemberId(reviewerId) equals req.getStoreId() and throws AccessDeniedException otherwise."
+                  },
+                  {
+                      "id":  "F-20261208023924-B1F4C5",
+                      "status":  "WAIVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/test/java/com/example/kintai/domain/attendance/service/AttendancePayrollAfterCommitIT.java",
+                      "line":  57,
+                      "rule":  "LABOR_LAW_37_INTEGRATION_TESTING",
+                      "evidence":  "The integration test creates a spy of the real PayrollService rather than a full Spring-managed context. While this exercises actual recalculation logic, it bypasses Spring transaction proxies and MyBatis session binding, meaning the afterCommit callback\u0027s interaction with a real database transaction boundary is not fully validated end-to-end.",
+                      "source_run_id":  "20261208_023726_26720_f73d4c20",
+                      "created_utc":  "2026-12-08T02:39:24.3558329Z",
+                      "resolution_evidence":  "",
+                      "waive_reason":  "Intentional lightweight Spring TransactionTemplate + TransactionSynchronizationManager test so CI runs without requiring Docker/MySQL while exercising real afterCommit/rollback boundaries and real PayrollService Art.37 calculations."
                   }
               ]
 }

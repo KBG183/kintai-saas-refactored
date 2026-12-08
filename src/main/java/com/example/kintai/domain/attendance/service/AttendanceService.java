@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Slf4j
 @Service
@@ -29,19 +30,15 @@ public class AttendanceService {
     private final com.example.kintai.domain.member.mapper.MemberMapper memberMapper;
     private final PayrollService payrollService;
 
-    public AttendanceService(AttendanceMapper attendanceMapper, com.example.kintai.domain.member.mapper.MemberMapper memberMapper) {
-        this(attendanceMapper, memberMapper, null);
-    }
-
     @Autowired
     public AttendanceService(
             AttendanceMapper attendanceMapper,
             com.example.kintai.domain.member.mapper.MemberMapper memberMapper,
             PayrollService payrollService
     ) {
-        this.attendanceMapper = attendanceMapper;
-        this.memberMapper = memberMapper;
-        this.payrollService = payrollService;
+        this.attendanceMapper = Objects.requireNonNull(attendanceMapper, "attendanceMapper must not be null");
+        this.memberMapper = Objects.requireNonNull(memberMapper, "memberMapper must not be null");
+        this.payrollService = Objects.requireNonNull(payrollService, "payrollService must not be null");
     }
 
     /**

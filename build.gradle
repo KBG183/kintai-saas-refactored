@@ -230,6 +230,7 @@ tasks.register('verifyZeroKorean') {
 		scanTree(file('src'), ['**/*.java', '**/*.xml', '**/*.sql', '**/*.html', '**/*.yaml', '**/*.yml', '**/*.properties'])
 		scanTree(file('docs'), ['**/*.md'], ['audit_runs/**', '**/audit_runs/**'])
 		scanTree(file('tools'), ['**/*.ps1', '**/*.md', '**/*.sh'])
+		scanTree(file('audit'), ['finding_queue.json'])
 		scanTree(file('tools/hooks'), ['*'])
 		scanTree(file('specs'), ['**/*.md'])
 		scanTree(file('.github'), ['**/*.yml', '**/*.yaml', '**/*.md'])
@@ -290,6 +291,7 @@ tasks.register('verifySanitization') {
 		scanTree(file('src'), ['**/*.java', '**/*.xml', '**/*.sql', '**/*.html', '**/*.yaml', '**/*.yml', '**/*.properties'])
 		scanTree(file('docs'), ['**/*.md'], ['audit_runs/**', '**/audit_runs/**'])
 		scanTree(file('tools'), ['**/*.ps1', '**/*.md', '**/*.sh'])
+		scanTree(file('audit'), ['finding_queue.json'])
 		scanTree(file('tools/hooks'), ['*'])
 		scanTree(file('specs'), ['**/*.md'])
 		scanTree(file('.github'), ['**/*.yml', '**/*.yaml', '**/*.md'])
@@ -363,7 +365,8 @@ tasks.register('verifyPowershellGates') {
 			'test_qa_profile_gate.ps1': 'requires cmd.exe and an NTFS junction',
 			'test_sanitization_gate.ps1': null,
 			'test_git_hooks.ps1': null,
-			'test_schema_contract_gate.ps1': 'requires Windows PowerShell and the shared quality engine'
+			'test_schema_contract_gate.ps1': 'requires Windows PowerShell and the shared quality engine',
+			'test_wrapper_contract_gate.ps1': null
 		]
 		gates.each { scriptName, windowsRequirement ->
 			String scriptPath = "tools/scripts/${scriptName}"

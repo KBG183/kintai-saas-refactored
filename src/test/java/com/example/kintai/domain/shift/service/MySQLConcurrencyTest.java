@@ -63,7 +63,11 @@ class MySQLConcurrencyTest {
     void punch_acquiresStoreStaffLockBeforeReadingActiveAttendance() throws InterruptedException {
         AttendanceMapper attendanceMapper = mock(AttendanceMapper.class);
         MemberMapper memberMapper = mock(MemberMapper.class);
-        AttendanceService service = new AttendanceService(attendanceMapper, memberMapper);
+        AttendanceService service = new AttendanceService(
+                attendanceMapper,
+                memberMapper,
+                mock(com.example.kintai.domain.payroll.service.PayrollService.class)
+        );
 
         when(attendanceMapper.findStoreIdByStaffId(100L)).thenReturn(1L);
         when(attendanceMapper.findActiveAttendance(100L)).thenReturn(null);
