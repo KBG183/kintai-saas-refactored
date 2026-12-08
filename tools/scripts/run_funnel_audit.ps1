@@ -61,7 +61,7 @@ $spotCheckPercent = if ($null -ne $qaProfile.funnel.PSObject.Properties['spot_ch
 $qwenModel = if ($null -ne $qaProfile.models.PSObject.Properties['qwen_model'] -and -not [string]::IsNullOrWhiteSpace("$($qaProfile.models.qwen_model)")) {
     "$($qaProfile.models.qwen_model)"
 } else {
-    "qwen27b:latest"
+    ""
 }
 $stage1NumPredict = 1024
 $useAutoCtx = $true
@@ -249,10 +249,11 @@ Rules:
             $ErrorActionPreference = 'Continue'
             $callParams = @(
                 "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $callAiScript,
-                "-Provider", "Qwen", "-Model", $qwenModel, "-ThinkLevel", "off",
+                "-Provider", "Qwen", "-ThinkLevel", "off",
                 "-NumPredict", $stage1NumPredict, "-SystemPrompt", $screenSystemPrompt,
                 "-PromptFile", $screenPromptFile, "-ContextFile", $batchContextPath
             )
+            if (-not [string]::IsNullOrWhiteSpace($qwenModel)) { $callParams += @("-Model", $qwenModel) }
             if ($useAutoCtx) { $callParams += "-AutoCtx" }
             if ($useOllamaFormat -and (Test-Path -LiteralPath $stage1SchemaFile)) { $callParams += @("-FormatJsonSchema", $stage1SchemaFile) }
             $screenOut = & powershell @callParams 2>&1

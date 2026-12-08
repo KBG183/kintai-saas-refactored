@@ -25,7 +25,7 @@ param(
     [string]$OutputDir = "",
 
     [Parameter(Mandatory = $false)]
-    [string]$Model = "qwen27b:latest",
+    [string]$Model = "",
 
     [Parameter(Mandatory = $false)]
     [ValidateSet("off", "low", "medium", "xhigh")]
@@ -70,7 +70,8 @@ if (-not (Test-Path $OutputDir)) { New-Item -ItemType Directory -Path $OutputDir
 
 Write-Host "==========================================================================" -ForegroundColor Cyan
 Write-Host " [KINTAI LOCAL MULTI-AUDITOR v1.1] Hardened 4-Role Pipeline" -ForegroundColor Cyan
-Write-Host " Engine  : $Model (Remote RTX 5070 Ti, think=false)" -ForegroundColor Cyan
+$displayModel = if ([string]::IsNullOrWhiteSpace($Model)) { "(engine-default)" } else { $Model }
+Write-Host " Engine  : $displayModel (Remote RTX 5070 Ti, think=false)" -ForegroundColor Cyan
 Write-Host " Output  : $OutputDir" -ForegroundColor Cyan
 Write-Host "==========================================================================" -ForegroundColor Cyan
 
@@ -210,15 +211,18 @@ foreach ($roleKey in $roleAssignments.Keys) {
 
     $passStart = Get-Date
     try {
-        & powershell -ExecutionPolicy Bypass -File $auditScript `
-            -TargetFile $bundleFile `
-            -OutputDir $roleBundleDir `
-            -OutputFile $roleOutputFile `
-            -SystemPromptOverride $rolePrompt `
-            -Model $Model `
-            -ThinkLevel $ThinkLevel `
-            -AutoCtx `
-            -NumPredict $l1NumPredict
+        $hermesArgs = @(
+            "-ExecutionPolicy", "Bypass", "-File", $auditScript,
+            "-TargetFile", $bundleFile,
+            "-OutputDir", $roleBundleDir,
+            "-OutputFile", $roleOutputFile,
+            "-SystemPromptOverride", $rolePrompt,
+            "-ThinkLevel", $ThinkLevel,
+            "-AutoCtx",
+            "-NumPredict", $l1NumPredict
+        )
+        if (-not [string]::IsNullOrWhiteSpace($Model)) { $hermesArgs += @("-Model", $Model) }
+        & powershell @hermesArgs
         
         $hermesExit = $LASTEXITCODE
         if ($hermesExit -ne 0) {
@@ -302,7 +306,8 @@ foreach ($roleKey in $roleAssignments.Keys) {
 $reportFile = Join-Path $OutputDir "unified_audit_report.md"
 $rep = New-Object System.Text.StringBuilder
 $rep.AppendLine("# KINTAI Local Multi-Auditor Unified Report") | Out-Null
-$rep.AppendLine("**Generated:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') | **Model:** $Model") | Out-Null
+$displayModelReport = if ([string]::IsNullOrWhiteSpace($Model)) { "(engine-default)" } else { $Model }
+$rep.AppendLine("**Generated:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') | **Model:** $displayModelReport") | Out-Null
 $rep.AppendLine("") | Out-Null
 $rep.AppendLine("## Execution Summary") | Out-Null
 $rep.AppendLine("| Auditor Role | Status / Duration | Files Analyzed |") | Out-Null

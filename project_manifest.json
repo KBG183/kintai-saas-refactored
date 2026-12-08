@@ -68,7 +68,7 @@
     "proof_tests": []
   },
   "ai_endpoints": {
-    "qwen": { "url": "http://localhost:11434/api/generate", "model": "qwen27b:latest" },
+    "qwen": { "url": "http://localhost:11434/api/generate", "model": "auto" },
     "claude": { "url": "https://api.anthropic.com/v1/messages", "model": "claude-sonnet-5-5" },
     "codex": { "executable": "codex", "model": "gpt-6.2-sol" }
   }

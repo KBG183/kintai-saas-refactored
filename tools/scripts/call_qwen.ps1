@@ -14,7 +14,7 @@ param(
     [string]$System = "",
 
     [Parameter(Mandatory = $false)]
-    [string]$Model = "qwen27b:latest",
+    [string]$Model = "",
 
     [Parameter(Mandatory = $false)]
     [int]$TimeoutSeconds = 300,
@@ -42,10 +42,10 @@ $unifiedRunner = Join-Path $scriptDir "call_ai.ps1"
 
 $runnerParams = @{
     Provider       = "Qwen"
-    Model          = $Model
     TimeoutSeconds = $TimeoutSeconds
     ThinkLevel     = $ThinkLevel
 }
+if (-not [string]::IsNullOrWhiteSpace($Model)) { $runnerParams["Model"] = $Model }
 if ($Prompt) { $runnerParams["Prompt"] = $Prompt }
 if ($PromptFile) { $runnerParams["PromptFile"] = $PromptFile }
 if ($System) { $runnerParams["SystemPrompt"] = $System }
