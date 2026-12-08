@@ -2,7 +2,7 @@
 .SYNOPSIS
     KINTAI Local Auditor Benchmark (LAB) Runner (run_lab_benchmark.ps1)
 .DESCRIPTION
-    Measures Recall, False-Positive Rate, Latency, and Token Throughput of Local Qwen 27B
+    Measures Recall, False-Positive Rate, Latency, and Token Throughput of Local Qwen 35B
     against 8 fixed micro-fixtures (4 seeded defects + 4 clean counterparts).
 #>
 [CmdletBinding()]

@@ -3,7 +3,7 @@
 **文書バージョン**: v1.10 (Day 10 多層AI全域交差検証・LABベンチマーク実測・最終ポートフォリオ/デモ環境整備完了)  
 **最終更新日**: 2026-12-08  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
-**検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
+**検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 35B + Claude + Codex)
 
 ---
 
@@ -152,7 +152,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart LR
-    S1["Stage 1: Deterministic Gate<br>(./gradlew check)"] --> S2["Stage 2: Local Qwen 27B<br>(Domain Funnel)"]
+    S1["Stage 1: Deterministic Gate<br>(./gradlew check)"] --> S2["Stage 2: Local Qwen 35B<br>(Domain Funnel)"]
     S2 --> S3["Stage 3: Cloud AI Cross-Audit<br>(Claude & Codex)"]
     S3 --> S4["Stage 4: Proof-First Verifier<br>(Line Citation Match)"]
     S4 --> S5["Stage 5: Fail-Closed Gate<br>(Master Receipt Generation)"]

@@ -187,7 +187,7 @@ erDiagram
 ### 2. 5層ハイブリッドAI交差検証システム (5-Tier Hybrid AI Pipeline)
 自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 35B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を運用しています。
 
-- **共通検証コアエンジン**: パイプラインのコア実装は別リポジトリ（**非公開コアモジュール `universal-audit-core`** / 現適用基準コミット: `4da3dc7`）として分離設計されており、本リポジトリは [project_manifest.json](project_manifest.json) と薄いラッパー群（`tools/scripts/`）を通じてドメイン固有ルールを注入する構成です。
+- **共通検証コアエンジン**: パイプラインのコア実装は別リポジトリ（**非公開コアモジュール `universal-audit-core`** / 現適用基準コミット: `6f83210`）として分離設計されており、本リポジトリは [project_manifest.json](project_manifest.json) と薄いラッパー群（`tools/scripts/`）を通じてドメイン固有ルールを注入する構成です。
 
 ```mermaid
 flowchart TD

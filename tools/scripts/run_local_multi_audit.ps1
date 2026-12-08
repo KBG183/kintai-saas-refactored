@@ -1,8 +1,8 @@
-<#
+﻿<#
 .SYNOPSIS
     KINTAI 4-Role Local AI Multi-Auditor Pipeline (run_local_multi_audit.ps1)
 .DESCRIPTION
-    Executes targeted, specialized audit passes on Local Qwen 27B (Remote RTX 5070 Ti)
+    Executes targeted, specialized audit passes on Local Qwen 35B (Remote RTX 5070 Ti)
     using intelligent diff-based file routing across 4 specialized domain roles:
     1. Role 1: IDOR & RBAC Security (audit_idor_security.md)
     2. Role 2: Business State Machine & Idempotency (audit_state_machine.md)

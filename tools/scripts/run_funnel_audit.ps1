@@ -5,7 +5,7 @@
     Optimizes verification latency and token expenditure using a 2-stage funnel:
     - High-Risk Domain Files: 100% promoted directly to Stage 2 (L2/L3 Multi-AI parallel audit).
         (Service, Calculator, MyBatis Mapper XML, SQL migration, Spring Security, application YAML)
-    - Low-Risk Files: Screened via Stage 1 (Fast Local Qwen 27B).
+    - Low-Risk Files: Screened via Stage 1 (Fast Local Qwen 35B).
         - If defect / warning detected: Automatically promoted to Stage 2 deep dive.
         - Clean files: Subject to mandatory 10% random spot-check (Safety Net) to prevent Fail-Open.
 #>

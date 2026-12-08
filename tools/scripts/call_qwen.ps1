@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Local / Remote Qwen 27B Invocation Forwarder (Redirected to Unified call_ai.ps1)
+    Local / Remote Qwen 35B Invocation Forwarder (Redirected to Unified call_ai.ps1)
 #>
 [CmdletBinding()]
 param(
