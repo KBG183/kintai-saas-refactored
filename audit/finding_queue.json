@@ -1,6 +1,6 @@
 {
     "schema_version":  "1.0",
-    "updated_utc":  "2026-12-03T05:42:49.6190026Z",
+    "updated_utc":  "2026-12-08T02:17:36.2129722Z",
     "items":  [
                   {
                       "id":  "F-20261203050454-3A69F8",
@@ -183,6 +183,71 @@
                       "created_utc":  "2026-12-03T05:42:49.6069075Z",
                       "resolution_evidence":  "",
                       "waive_reason":  "Pre-existing Day 4 COALESCE overnight-shift range query; P2 performance advisory only (scoped by store_id)."
+                  },
+                  {
+                      "id":  "F-20261208021736-4A83E2",
+                      "status":  "RESOLVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  390,
+                      "rule":  "IDOR-ERROR-LEAK",
+                      "evidence":  "AccessDeniedException message exposes another store's storeId; cross-tenant identifier leak in error response.",
+                      "source_run_id":  "20261208_021508_11248_fc7d7f07",
+                      "created_utc":  "2026-12-08T02:17:36.2042253Z",
+                      "resolution_evidence":  "Removed internal storeId from AccessDeniedException in AttendanceService.reviewModification and AttendanceApiController.getModRequests",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208021736-613C96",
+                      "status":  "RESOLVED",
+                      "severity":  "MEDIUM",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  260,
+                      "rule":  "IDOR-ERROR-LEAK",
+                      "evidence":  "requestModification error messages expose internal storeStaffId and storeId identifiers, allowing cross-tenant enumeration.",
+                      "source_run_id":  "20261208_021508_11248_fc7d7f07",
+                      "created_utc":  "2026-12-08T02:17:36.2088714Z",
+                      "resolution_evidence":  "Removed internal storeStaffId and storeId identifiers from requestModification error messages",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208021736-75A7F2",
+                      "status":  "RESOLVED",
+                      "severity":  "P1",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  520,
+                      "rule":  "AUDIT",
+                      "evidence":  "att.setOvertimeMinutes(calc.overtimeMinutes());",
+                      "source_run_id":  "20261208_021508_11248_fc7d7f07",
+                      "created_utc":  "2026-12-08T02:17:36.2088714Z",
+                      "resolution_evidence":  "Computed effectiveOvertimeMinutes from effectiveNetMinutes after deducting requestedBreakMinutes when break intervals are omitted",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208021736-4AEE62",
+                      "status":  "RESOLVED",
+                      "severity":  "P1",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  395,
+                      "rule":  "AUDIT",
+                      "evidence":  "throw new AccessDeniedException(\"他店舗の勤怠修正申請を審査することはできません。(店舗ID: \" + req.getStoreId() + \")\");",
+                      "source_run_id":  "20261208_021508_11248_fc7d7f07",
+                      "created_utc":  "2026-12-08T02:17:36.2092442Z",
+                      "resolution_evidence":  "Removed req.getStoreId() from AccessDeniedException message in reviewModification",
+                      "waive_reason":  ""
+                  },
+                  {
+                      "id":  "F-20261208021736-AD9D7C",
+                      "status":  "RESOLVED",
+                      "severity":  "P1",
+                      "file":  "src/main/java/com/example/kintai/domain/attendance/service/AttendanceService.java",
+                      "line":  272,
+                      "rule":  "AUDIT",
+                      "evidence":  "if (attendanceMapper.countPendingModRequestsForDate(storeStaffId, workDate) \u003e 0) {",
+                      "source_run_id":  "20261208_021508_11248_fc7d7f07",
+                      "created_utc":  "2026-12-08T02:17:36.2092442Z",
+                      "resolution_evidence":  "Scoped duplicate PENDING check to attendanceId when specified (supporting split shifts) and (work_date, attendance_id IS NULL) otherwise under store_staff FOR UPDATE lock",
+                      "waive_reason":  ""
                   }
               ]
 }

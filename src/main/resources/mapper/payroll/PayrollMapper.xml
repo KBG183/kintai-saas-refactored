@@ -372,4 +372,21 @@
         FOR UPDATE
     </select>
 
+    <select id="findDraftPayrollsImpactedByDate" resultType="com.example.kintai.domain.payroll.dto.PayrollDto">
+        SELECT
+            p.payroll_id,
+            p.store_id,
+            p.store_staff_id,
+            p.target_year_month,
+            p.range_start_date,
+            p.range_end_date,
+            p.payroll_status
+        FROM payroll p
+        WHERE p.store_staff_id = #{storeStaffId}
+          AND p.payroll_status = 'DRAFT'
+          AND p.range_start_date &lt;= DATE_ADD(#{workDate}, INTERVAL 6 DAY)
+          AND p.range_end_date &gt;= #{workDate}
+        ORDER BY p.target_year_month ASC
+    </select>
+
 </mapper>

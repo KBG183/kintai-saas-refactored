@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.builders.AuthenticationManagerBuilder;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -64,6 +65,9 @@ public class SecurityConfig {
                                 "/images/**",
                                 "/favicon.ico"
                         ).permitAll()
+                        // スタッフ専用の勤怠修正申請登録・本人履歴参照（OWNER権限経路より先に定義）
+                        .requestMatchers(HttpMethod.POST, "/api/attendance/mod-request").hasRole("STAFF")
+                        .requestMatchers(HttpMethod.GET, "/api/attendance/mod-requests/my").hasRole("STAFF")
                         // オーナー専用エンドポイント（給与計算、勤怠修正承認、シフト確定、会員管理等）
                         .requestMatchers(
                                 "/payroll/**",

@@ -1,6 +1,6 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.8 (Day 8 公式給与台帳Excelエクスポート・数式インジェクション対策・Mode 1前後多層監査完了)  
+**文書バージョン**: v1.9 (Day 9 勤怠修正申請・承認ワークフロー・DRAFT給与再計算連動・Mode 1前後多層監査完了)  
 **最終更新日**: 2026-12-08  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
@@ -214,6 +214,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-12-07<br>(Day 6 Mode 1 事前・事後交差是正 DEFECT-D6-01 / DEFECT-D6-02) | `PayrollCalculator.java`, `PayrollService.java`, `PayrollCalculatorTest.java`, `PayrollServiceTest.java` | 週40時間超過時間外の未実装、法定休日残業分数の詳細DTO残存、未整列入力・境界週繰越の未定義、必須項目欠損・負数実労働時間の無音除外、`int`加算オーバーフロー懸念 | `distributeWeeklyOvertimeMinutes`（独立`weekStartDay`・境界週繰越・インデックス保持整列）および`calculateMonthlyOver60OvertimeAllowance`実装、休日時間外0固定、欠損・負数時`IllegalStateException`遮断、`Math.addExact`全面適用 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
 | **High** | 2026-12-07<br>(Day 7 Mode 1 事前・事後交差是正 DEFECT-D7-01 / DEFECT-D7-02) | `PayrollService.java`, `PayrollMapper.xml`, `PayrollApiController.java`, `PayrollController.java`, `PayrollCalculator.java`, `list.html` | 一括バッチ昇順ロック欠落・確定済全件ロールバック、修正申請`PENDING`未処理ガード漏れ、`READ_COMMITTED`スナップショット乖離、`pay`エンドポイント・`1L`フォールバック・`holidayAllowance`表示欠落 | `findBatchTargetStaffIds`昇順取得・`CONFIRMED`/`PAID`スキップ(`PayrollBatchResultDto`)、`Isolation.READ_COMMITTED`適用、`attendance_mod_request`未処理ガード追加、`confirmPayroll`更新件数検証、`/pay`追加・`ROLE_OWNER`境界厳格化、`holidayAllowance`・`PAID`UI反映 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
 | **High** | 2026-12-08<br>(Day 8 Mode 1 事前・事後交差是正) | `PayrollExcelExporter.java`, `PayrollApiController.java`, `PayrollService.java`, `PayrollExcelExporterTest.java`, `PayrollApiControllerTest.java`, `qa-profile.json` | 休日手当列・`PAID`状態表示・適用時給・合計`SUM`行・空リスト処理の欠落、数式インジェクション・シート名制約未検証、詳細取得の存在オラクル、`Long`ID精度劣化・32,767文字超過 | 16列`LedgerColumn`化・`PAID`/`CONFIRMED`/`DRAFT`分岐・`SUM`数式評価・空行対応、先頭記号`'`退避＋32,767文字上限制御、`yearMonth`厳格検証・`Content-Disposition`二重化・存在オラクル403統一、`Long`文字列出力・JUnit 5/MockMvc網羅 | 2026-12-08<br>(Mode 1 Qwen35B/Claude/Codex) | **PASS** |
+| **High** | 2026-12-08<br>(Day 9 Mode 1 事前・事後交差是正 DEFECT-D9-01 / DEFECT-D9-02) | `AttendanceService.java`, `PayrollService.java`, `AttendanceApiController.java`, `SecurityConfig.java`, `AttendanceMapper.xml`, `PayrollMapper.xml`, `mod-list.html` | 承認後の`DRAFT`給与再計算連動欠落、申請・本人履歴・決裁パスの認可境界未分離、二重承認CAS・自己承認・欠損勤怠ガード不足、休憩省略時の残業分数不整合、`AccessDeniedException`内部ID露出、UI XSS/CSRF未対応 | `afterCommit`＋`REQUIRES_NEW`による境界週含む`DRAFT`給与再計算連動、`SecurityConfig`先勝ち順序＋`@PreAuthorize`＋`/my`セッション固定、CAS先行更新・自己承認遮断・重複`PENDING`検証、`effectiveOvertimeMinutes`補正、ID露出除去、`escapeHtml`＋`X-XSRF-TOKEN`実装・JUnit 5/MockMvc検証 | 2026-12-08<br>(Mode 1 Qwen35B/Claude/Codex) | **PASS** |
 
 ---
 
@@ -267,6 +268,9 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **42** | 2026-12-08 10:35 | Day 8 事前設計 多層レビュー | Local Qwen 35B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 47.3s / 61.6s | 5,055 | 3,521 | 78.8 tps | **設計是正反映** | `audit/runs/20261208_103503_18404_qwen_qwen4-35b-96k_latest` |
 | **43** | 2026-12-08 10:42 | Day 8 事後差分 多層交差監査 | Claude 5.5 / Codex (`gpt-6.2-astra`) | 31.2s / 47.0s | — | — | — | **P1/P2 検出→是正** | `audit/runs/20261208_104211_19400_codex_gpt-6.2-astra` |
 | **44** | 2026-12-08 10:45 | Day 8 是正後 L0+L1収束検証 | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 81.0s (L0) | — | — | — | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_014327_8084_5b4d66ae` |
+| **45** | 2026-12-08 11:14 | Day 9 事前設計 多層レビュー | Local Qwen 35B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 27.38s / 35.7s | 1,810 | 2,171 | 82.2 tps | **設計是正反映** | `audit/runs/20261208_111428_10216_qwen_qwen4-35b-96k_latest` |
+| **46** | 2026-12-08 11:17 | Day 9 事後差分 L2多層交差監査 | 5-Tier Hybrid (Qwen 35B / Claude 5.5 / Codex) | 148.0s | — | — | — | **P1/Medium 5件検出→是正** | `audit/runs/20261208_021508_11248_fc7d7f07` |
+| **47** | 2026-12-08 11:20 | Day 9 是正後 L0+L1収束検証 | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 6.21s (L1) / 50.0s (L0) | 14,303 | 22 | 75.7 tps | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_112036_12152_qwen_qwen4-35b-96k_latest` |
 
 ### Day 5 指摘キューの実行履歴
 
@@ -280,6 +284,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | `20261203_051706_2984_802040cf` | L4_QUEUE_LOCKED | FAIL | 2 |
 | `20261203_052026_27180_36aa24b8` | L4_QUEUE_LOCKED | FAIL | 3 |
 | `20261203_054231_29256_12bc8a38` | L1_LOCAL_ONLY | FAIL | 1 |
+| `20261208_021508_11248_fc7d7f07` | L4_QUEUE_LOCKED | FAIL | 5 |
 
 ---
 

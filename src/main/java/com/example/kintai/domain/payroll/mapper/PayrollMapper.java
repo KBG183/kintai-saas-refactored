@@ -80,4 +80,9 @@ public interface PayrollMapper {
             @Param("endDate") LocalDate endDate,
             @Param("targetYearMonth") String targetYearMonth
     );
+
+    List<PayrollDto> findDraftPayrollsImpactedByDate(
+            @Param("storeStaffId") Long storeStaffId,
+            @Param("workDate") LocalDate workDate
+    );
 }

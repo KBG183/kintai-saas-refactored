@@ -67,6 +67,19 @@ public interface AttendanceMapper {
             @Param("status") String status
     );
 
+    List<AttendanceModResponseDto> findModRequestsByStoreStaffId(
+            @Param("storeStaffId") Long storeStaffId,
+            @Param("status") String status
+    );
+
+    int countPendingModRequests(
+            @Param("storeStaffId") Long storeStaffId,
+            @Param("workDate") LocalDate workDate,
+            @Param("attendanceId") Long attendanceId
+    );
+
+    Long findMemberIdByStaffId(@Param("storeStaffId") Long storeStaffId);
+
     AttendanceModResponseDto findModRequestById(@Param("modRequestId") Long modRequestId);
 
     List<AttendanceBreakDto> findModBreaksByRequestId(

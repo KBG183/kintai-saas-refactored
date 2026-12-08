@@ -254,16 +254,77 @@
             r.requested_break_minutes,
             r.reason,
             r.approval_status,
+            r.reviewer_id,
+            rm.full_name AS reviewer_name,
+            r.reviewed_at,
             r.reject_reason,
             r.created_at
         FROM attendance_mod_request r
         JOIN store_staff ss ON r.store_staff_id = ss.store_staff_id
         JOIN member m ON ss.member_id = m.member_id
+        LEFT JOIN member rm ON r.reviewer_id = rm.member_id
         WHERE r.store_id = #{storeId}
         <if test="status != null and status != ''">
             AND r.approval_status = #{status}
         </if>
         ORDER BY r.mod_request_id DESC
+    </select>
+
+    <!-- スタッフ本人の勤怠修正申請一覧取得 -->
+    <select id="findModRequestsByStoreStaffId" resultType="com.example.kintai.domain.attendance.dto.AttendanceModResponseDto">
+        SELECT
+            r.mod_request_id,
+            r.attendance_id,
+            r.store_id,
+            r.store_staff_id,
+            m.full_name AS staff_name,
+            r.work_date,
+            r.before_clock_in_at,
+            r.before_clock_out_at,
+            r.before_break_minutes,
+            r.requested_clock_in_at,
+            r.requested_clock_out_at,
+            r.requested_break_minutes,
+            r.reason,
+            r.approval_status,
+            r.reviewer_id,
+            rm.full_name AS reviewer_name,
+            r.reviewed_at,
+            r.reject_reason,
+            r.created_at
+        FROM attendance_mod_request r
+        JOIN store_staff ss ON r.store_staff_id = ss.store_staff_id
+        JOIN member m ON ss.member_id = m.member_id
+        LEFT JOIN member rm ON r.reviewer_id = rm.member_id
+        WHERE r.store_staff_id = #{storeStaffId}
+        <if test="status != null and status != ''">
+            AND r.approval_status = #{status}
+        </if>
+        ORDER BY r.mod_request_id DESC
+    </select>
+
+    <!-- 同一勤怠または新規対象日の未処理修正申請件数確認 -->
+    <select id="countPendingModRequests" resultType="int">
+        SELECT COUNT(*)
+        FROM attendance_mod_request
+        WHERE store_staff_id = #{storeStaffId}
+          AND approval_status = 'PENDING'
+        <choose>
+            <when test="attendanceId != null">
+                AND attendance_id = #{attendanceId}
+            </when>
+            <otherwise>
+                AND work_date = #{workDate}
+                AND attendance_id IS NULL
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- 店舗スタッフIDに紐づく会員ID取得 -->
+    <select id="findMemberIdByStaffId" resultType="java.lang.Long">
+        SELECT member_id
+        FROM store_staff
+        WHERE store_staff_id = #{storeStaffId}
     </select>
 
     <!-- 修正申請単件取得 -->
@@ -283,11 +344,15 @@
             r.requested_break_minutes,
             r.reason,
             r.approval_status,
+            r.reviewer_id,
+            rm.full_name AS reviewer_name,
+            r.reviewed_at,
             r.reject_reason,
             r.created_at
         FROM attendance_mod_request r
         JOIN store_staff ss ON r.store_staff_id = ss.store_staff_id
         JOIN member m ON ss.member_id = m.member_id
+        LEFT JOIN member rm ON r.reviewer_id = rm.member_id
         WHERE r.mod_request_id = #{modRequestId}
     </select>
 
@@ -305,7 +370,7 @@
         ORDER BY break_start_at ASC
     </select>
 
-    <!-- 修正申請の承認・却下状態更新 -->
+    <!-- 修正申請の承認・却下状態更新 (CAS: PENDING限定) -->
     <update id="updateModRequestReview">
         UPDATE attendance_mod_request
         SET approval_status = #{status},
@@ -313,6 +378,7 @@
             reject_reason = #{rejectReason},
             reviewed_at = #{reviewedAt}
         WHERE mod_request_id = #{modRequestId}
+          AND approval_status = 'PENDING'
     </update>
 
 </mapper>

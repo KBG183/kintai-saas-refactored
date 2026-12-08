@@ -3,10 +3,16 @@ package com.example.kintai.domain.attendance.service;
 import com.example.kintai.domain.attendance.dto.*;
 import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
 import com.example.kintai.domain.attendance.util.AttendanceTimeCalculator;
+import com.example.kintai.domain.payroll.service.PayrollService;
 import com.example.kintai.global.common.TimeUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -21,10 +27,21 @@ public class AttendanceService {
 
     private final AttendanceMapper attendanceMapper;
     private final com.example.kintai.domain.member.mapper.MemberMapper memberMapper;
+    private final PayrollService payrollService;
 
     public AttendanceService(AttendanceMapper attendanceMapper, com.example.kintai.domain.member.mapper.MemberMapper memberMapper) {
+        this(attendanceMapper, memberMapper, null);
+    }
+
+    @Autowired
+    public AttendanceService(
+            AttendanceMapper attendanceMapper,
+            com.example.kintai.domain.member.mapper.MemberMapper memberMapper,
+            PayrollService payrollService
+    ) {
         this.attendanceMapper = attendanceMapper;
         this.memberMapper = memberMapper;
+        this.payrollService = payrollService;
     }
 
     /**
@@ -239,17 +256,19 @@ public class AttendanceService {
         // SEC-02: 店舗所属・テナント境界検証 (IDOR防御)
         Long actualStoreId = attendanceMapper.findStoreIdByStaffId(storeStaffId);
         if (actualStoreId == null) {
-            throw new IllegalArgumentException("存在しないスタッフです。(ID: " + storeStaffId + ")");
+            throw new IllegalArgumentException("存在しないスタッフです。");
         }
         if (requestDto.getStoreId() != null && !actualStoreId.equals(requestDto.getStoreId())) {
-            throw new org.springframework.security.access.AccessDeniedException(
-                    "指定された店舗とスタッフの所属店舗が一致しません。(店舗ID: " + requestDto.getStoreId() + ")");
+            throw new AccessDeniedException("指定された店舗とスタッフの所属店舗が一致しません。");
         }
         requestDto.setStoreId(actualStoreId);
 
         // 該当勤務日の給与が確定済の場合は修正申請を遮断
         if (attendanceMapper.isPayrollConfirmedForDate(storeStaffId, workDate)) {
             throw new IllegalStateException("指定された勤務日 (" + workDate + ") は既に給与が確定されているため、修正申請できません。");
+        }
+        if (attendanceMapper.countPendingModRequests(storeStaffId, workDate, requestDto.getAttendanceId()) > 0) {
+            throw new IllegalStateException("対象勤務については既に未処理の修正申請が存在します。");
         }
 
         // 出勤日と勤務基準日の一致検証
@@ -313,6 +332,9 @@ public class AttendanceService {
             }
             totalBreakMin = sumBreak;
         }
+        if (totalBreakMin < 0 || totalBreakMin > Duration.between(requestDto.getRequestedClockInAt(), requestDto.getRequestedClockOutAt()).toMinutes()) {
+            throw new IllegalArgumentException("休憩時間が総滞在時間を超えています。");
+        }
         requestDto.setRequestedBreakMinutes(totalBreakMin);
 
         // 1. 修正申請レコード登録
@@ -346,10 +368,27 @@ public class AttendanceService {
     }
 
     /**
+     * スタッフ本人の勤怠修正申請一覧取得
+     */
+    public List<AttendanceModResponseDto> getMyModRequests(Long storeStaffId, String status) {
+        if (storeStaffId == null) {
+            throw new IllegalArgumentException("店舗スタッフIDは必須です。");
+        }
+        return attendanceMapper.findModRequestsByStoreStaffId(storeStaffId, status);
+    }
+
+    /**
      * 店長による勤怠修正申請の承認または却下処理
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void reviewModification(Long modRequestId, Long reviewerId, AttendanceModReviewDto reviewDto) {
+        if (reviewerId == null) {
+            throw new AccessDeniedException("審査者認証が必要です。");
+        }
+        if (reviewDto == null) {
+            throw new IllegalArgumentException("審査リクエストは必須です。");
+        }
+
         AttendanceModResponseDto req = attendanceMapper.findModRequestById(modRequestId);
         if (req == null) {
             throw new IllegalArgumentException("存在しない修正申請です。(ID: " + modRequestId + ")");
@@ -358,7 +397,13 @@ public class AttendanceService {
         // マルチテナント・オーナー権限検証: 審査者が当該店舗のオーナーであることを保証
         Long ownerStoreId = memberMapper.findStoreIdByOwnerMemberId(reviewerId);
         if (ownerStoreId == null || !ownerStoreId.equals(req.getStoreId())) {
-            throw new org.springframework.security.access.AccessDeniedException("他店舗の勤怠修正申請を審査することはできません。(店舗ID: " + req.getStoreId() + ")");
+            throw new AccessDeniedException("他店舗の勤怠修正申請を審査することはできません。");
+        }
+
+        // 自己承認防止検証
+        Long applicantMemberId = attendanceMapper.findMemberIdByStaffId(req.getStoreStaffId());
+        if (applicantMemberId != null && applicantMemberId.equals(reviewerId)) {
+            throw new AccessDeniedException("自身の勤怠修正申請を自己承認することはできません。");
         }
 
         if (!"PENDING".equals(req.getApprovalStatus())) {
@@ -377,16 +422,45 @@ public class AttendanceService {
             throw new IllegalStateException("既に処理された申請です。(状態: " + req.getApprovalStatus() + ")");
         }
 
-        // 該当勤務日の給与が確定済の場合は承認不可
+        // 該当勤務日の給与が確定済の場合は承認・審査不可
         if (attendanceMapper.isPayrollConfirmedForDate(req.getStoreStaffId(), req.getWorkDate())) {
             throw new IllegalStateException("指定された勤務日は既に給与が確定されているため、承認できません。");
         }
 
+        if (reviewDto.getAction() == null || reviewDto.getAction().isBlank()) {
+            throw new IllegalArgumentException("審査アクションを指定してください。");
+        }
+        String action = reviewDto.getAction().trim().toUpperCase();
+        if (!"APPROVE".equals(action) && !"REJECT".equals(action)) {
+            throw new IllegalArgumentException("審査アクションは APPROVE または REJECT を指定してください。");
+        }
+        String rejectReason = reviewDto.getRejectReason() != null ? reviewDto.getRejectReason().trim() : null;
+        if ("REJECT".equals(action)) {
+            if (rejectReason == null || rejectReason.isBlank()) {
+                throw new IllegalArgumentException("却下時は却下理由の入力が必須です。");
+            }
+            if (rejectReason.length() > 500) {
+                throw new IllegalArgumentException("却下理由は500文字以内で入力してください。");
+            }
+        } else if (rejectReason != null && !rejectReason.isBlank()) {
+            throw new IllegalArgumentException("承認時に却下理由は指定できません。");
+        }
+
         LocalDateTime now = TimeUtils.nowJst();
 
-        if ("REJECT".equalsIgnoreCase(reviewDto.getAction())) {
-            attendanceMapper.updateModRequestReview(modRequestId, "REJECTED", reviewerId, reviewDto.getRejectReason(), now);
+        if ("REJECT".equals(action)) {
+            int updated = attendanceMapper.updateModRequestReview(modRequestId, "REJECTED", reviewerId, rejectReason, now);
+            if (updated != 1) {
+                throw new IllegalStateException("修正申請の却下更新に失敗しました（競合により既に処理済み）。(ID: " + modRequestId + ")");
+            }
+            scheduleDraftPayrollRecalculationAfterCommit(req.getStoreStaffId(), req.getWorkDate());
             return;
+        }
+
+        // 承認（APPROVE）CAS 先行更新 (二重承認・ゴースト更新防止)
+        int updated = attendanceMapper.updateModRequestReview(modRequestId, "APPROVED", reviewerId, null, now);
+        if (updated != 1) {
+            throw new IllegalStateException("修正申請の承認更新に失敗しました（競合により既に処理済み）。(ID: " + modRequestId + ")");
         }
 
         // 承認（APPROVE）処理
@@ -411,35 +485,42 @@ public class AttendanceService {
         );
 
         int effectiveBreakMinutes = reqBreaks.isEmpty() ? totalBreakMin : calc.totalBreakMinutes();
+        int effectiveNetMinutes = reqBreaks.isEmpty() && totalBreakMin > 0
+                ? Math.max(0, calc.netWorkMinutes() - totalBreakMin)
+                : calc.netWorkMinutes();
+        int effectiveOvertimeMinutes = reqBreaks.isEmpty() && totalBreakMin > 0
+                ? Math.max(0, effectiveNetMinutes - 480)
+                : calc.overtimeMinutes();
 
         if (req.getAttendanceId() != null) {
             // 既存勤怠の更新
             AttendanceDto att = attendanceMapper.findById(req.getAttendanceId());
-            if (att != null) {
-                // DEFECT-D3-05: 給与確定済・テナント境界の二重防御
-                LocalDate attWorkDate = att.getWorkDate() != null ? att.getWorkDate() : att.getClockInAt().toLocalDate();
-                if (attendanceMapper.isPayrollConfirmedForDate(att.getStoreStaffId(), attWorkDate)) {
-                    throw new IllegalStateException("更新対象の勤務日は既に給与が確定されているため、反映できません。");
-                }
-                if (!att.getStoreStaffId().equals(req.getStoreStaffId()) || !att.getStoreId().equals(req.getStoreId())) {
-                    throw new IllegalStateException("申請情報と更新対象の勤怠レコードが整合しません。");
-                }
-                att.setClockInAt(req.getRequestedClockInAt());
-                att.setClockOutAt(req.getRequestedClockOutAt());
-                att.setTotalBreakMinutes(effectiveBreakMinutes);
-                att.setNetWorkMinutes(calc.netWorkMinutes());
-                att.setNightWorkMinutes(calc.nightWorkMinutes());
-                att.setOvertimeMinutes(calc.overtimeMinutes());
-                att.setAttendanceStatus("COMPLETED");
-                attendanceMapper.updateAttendance(att);
+            if (att == null) {
+                throw new IllegalStateException("修正対象の勤怠レコードが見つかりません。(ID: " + req.getAttendanceId() + ")");
+            }
+            // DEFECT-D3-05: 給与確定済・テナント境界の二重防御
+            LocalDate attWorkDate = att.getWorkDate() != null ? att.getWorkDate() : att.getClockInAt().toLocalDate();
+            if (attendanceMapper.isPayrollConfirmedForDate(att.getStoreStaffId(), attWorkDate)) {
+                throw new IllegalStateException("更新対象の勤務日は既に給与が確定されているため、反映できません。");
+            }
+            if (!att.getStoreStaffId().equals(req.getStoreStaffId()) || !att.getStoreId().equals(req.getStoreId())) {
+                throw new IllegalStateException("申請情報と更新対象の勤怠レコードが整合しません。");
+            }
+            att.setClockInAt(req.getRequestedClockInAt());
+            att.setClockOutAt(req.getRequestedClockOutAt());
+            att.setTotalBreakMinutes(effectiveBreakMinutes);
+            att.setNetWorkMinutes(effectiveNetMinutes);
+            att.setNightWorkMinutes(calc.nightWorkMinutes());
+            att.setOvertimeMinutes(effectiveOvertimeMinutes);
+            att.setAttendanceStatus("COMPLETED");
+            attendanceMapper.updateAttendance(att);
 
-                // 休憩テーブルの置換
-                attendanceMapper.deleteBreaksByAttendanceId(att.getAttendanceId());
-                for (AttendanceBreakDto b : reqBreaks) {
-                    if (b.getDurationMinutes() > 0) {
-                        b.setAttendanceId(att.getAttendanceId());
-                        attendanceMapper.insertBreak(b);
-                    }
+            // 休憩テーブルの置換
+            attendanceMapper.deleteBreaksByAttendanceId(att.getAttendanceId());
+            for (AttendanceBreakDto b : reqBreaks) {
+                if (b.getDurationMinutes() > 0) {
+                    b.setAttendanceId(att.getAttendanceId());
+                    attendanceMapper.insertBreak(b);
                 }
             }
         } else {
@@ -451,9 +532,9 @@ public class AttendanceService {
             newAtt.setClockInAt(req.getRequestedClockInAt());
             newAtt.setClockOutAt(req.getRequestedClockOutAt());
             newAtt.setTotalBreakMinutes(effectiveBreakMinutes);
-            newAtt.setNetWorkMinutes(calc.netWorkMinutes());
+            newAtt.setNetWorkMinutes(effectiveNetMinutes);
             newAtt.setNightWorkMinutes(calc.nightWorkMinutes());
-            newAtt.setOvertimeMinutes(calc.overtimeMinutes());
+            newAtt.setOvertimeMinutes(effectiveOvertimeMinutes);
             newAtt.setClockInMethod("WEB_MOD");
             newAtt.setAttendanceStatus("COMPLETED");
 
@@ -470,7 +551,8 @@ public class AttendanceService {
             }
         }
 
-        attendanceMapper.updateModRequestReview(modRequestId, "APPROVED", reviewerId, null, now);
+        // DEFECT-D9-01: 承認トランザクションのコミット後に影響を受ける DRAFT 給与を別トランザクションで再計算
+        scheduleDraftPayrollRecalculationAfterCommit(req.getStoreStaffId(), req.getWorkDate());
     }
 
     /**
@@ -580,6 +662,31 @@ public class AttendanceService {
         att.setAttendanceStatus("COMPLETED");
 
         attendanceMapper.updateAttendance(att);
+        scheduleDraftPayrollRecalculationAfterCommit(att.getStoreStaffId(), workDate);
         return att;
+    }
+
+    private void scheduleDraftPayrollRecalculationAfterCommit(Long storeStaffId, LocalDate workDate) {
+        if (payrollService == null || storeStaffId == null || workDate == null) {
+            return;
+        }
+        Runnable task = () -> {
+            try {
+                payrollService.recalculateDraftPayrollsImpactedByDate(storeStaffId, workDate);
+            } catch (Exception ex) {
+                log.error("Failed to recalculate DRAFT payroll after attendance workflow completion: storeStaffId={}, workDate={}",
+                        storeStaffId, workDate, ex);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    task.run();
+                }
+            });
+        } else {
+            task.run();
+        }
     }
 }

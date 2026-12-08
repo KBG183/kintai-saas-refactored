@@ -6,10 +6,13 @@ import com.example.kintai.domain.payroll.dto.*;
 import com.example.kintai.domain.payroll.mapper.PayrollMapper;
 import com.example.kintai.domain.payroll.util.PayrollCalculator;
 import com.example.kintai.domain.payroll.util.PayrollExcelExporter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
@@ -24,6 +27,8 @@ import java.util.*;
 @Service
 @Transactional(readOnly = true)
 public class PayrollService {
+
+    private static final Logger log = LoggerFactory.getLogger(PayrollService.class);
 
     private final PayrollMapper payrollMapper;
     private final AttendanceMapper attendanceMapper;
@@ -575,5 +580,50 @@ public class PayrollService {
         String canonicalYearMonth = PayrollExcelExporter.parseAndValidateYearMonth(targetYearMonth);
         List<PayrollDto> payrolls = getPayrollsByStoreAndMonth(storeId, canonicalYearMonth);
         return PayrollExcelExporter.exportToExcel(canonicalYearMonth, payrolls);
+    }
+
+    /**
+     * 勤怠修正承認・却下・強制締め後に影響を受ける未確定(DRAFT)給与を別トランザクションで再計算する (DEFECT-D9-01)
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public void recalculateDraftPayrollsImpactedByDate(Long storeStaffId, LocalDate workDate) {
+        if (storeStaffId == null || workDate == null) {
+            return;
+        }
+        List<PayrollDto> impactedDrafts = payrollMapper.findDraftPayrollsImpactedByDate(storeStaffId, workDate);
+        if (impactedDrafts == null || impactedDrafts.isEmpty()) {
+            return;
+        }
+        for (PayrollDto draft : impactedDrafts) {
+            if (draft == null || draft.getRangeStartDate() == null || draft.getRangeEndDate() == null) {
+                continue;
+            }
+            LocalDate startDate = draft.getRangeStartDate();
+            LocalDate endDate = draft.getRangeEndDate();
+            int unresolved = payrollMapper.countUnresolvedAttendance(storeStaffId, startDate, endDate);
+            if (unresolved > 0) {
+                log.warn("Skipped DRAFT payroll recalculation due to unresolved attendance: storeStaffId={}, targetYearMonth={}, unresolved={}",
+                        storeStaffId, draft.getTargetYearMonth(), unresolved);
+                continue;
+            }
+            LocalDate boundaryWeekStart = startDate.with(TemporalAdjusters.previousOrSame(weekStartDay));
+            if (boundaryWeekStart.isBefore(startDate)) {
+                int boundaryUnresolved = payrollMapper.countUnresolvedAttendance(
+                        storeStaffId, boundaryWeekStart, startDate.minusDays(1));
+                if (boundaryUnresolved > 0) {
+                    log.warn("Skipped DRAFT payroll recalculation due to boundary unresolved attendance: storeStaffId={}, targetYearMonth={}, boundaryUnresolved={}",
+                            storeStaffId, draft.getTargetYearMonth(), boundaryUnresolved);
+                    continue;
+                }
+            }
+            calculatePayrollForStaffInternal(
+                    draft.getStoreId(),
+                    storeStaffId,
+                    draft.getTargetYearMonth(),
+                    startDate,
+                    endDate,
+                    true
+            );
+        }
     }
 }

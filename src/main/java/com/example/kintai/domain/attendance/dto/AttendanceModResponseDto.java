@@ -18,6 +18,9 @@ public class AttendanceModResponseDto {
     private Integer requestedBreakMinutes;
     private String reason;
     private String approvalStatus;
+    private Long reviewerId;
+    private String reviewerName;
+    private LocalDateTime reviewedAt;
     private String rejectReason;
     private LocalDateTime createdAt;
 
@@ -64,6 +67,15 @@ public class AttendanceModResponseDto {
 
     public String getApprovalStatus() { return approvalStatus; }
     public void setApprovalStatus(String approvalStatus) { this.approvalStatus = approvalStatus; }
+
+    public Long getReviewerId() { return reviewerId; }
+    public void setReviewerId(Long reviewerId) { this.reviewerId = reviewerId; }
+
+    public String getReviewerName() { return reviewerName; }
+    public void setReviewerName(String reviewerName) { this.reviewerName = reviewerName; }
+
+    public LocalDateTime getReviewedAt() { return reviewedAt; }
+    public void setReviewedAt(LocalDateTime reviewedAt) { this.reviewedAt = reviewedAt; }
 
     public String getRejectReason() { return rejectReason; }
     public void setRejectReason(String rejectReason) { this.rejectReason = rejectReason; }

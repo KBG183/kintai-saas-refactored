@@ -81,9 +81,24 @@
             const storeId = /*[[${storeId}]]*/ 1;
             const rejectModal = new bootstrap.Modal(document.getElementById('rejectModal'));
 
+            function escapeHtml(str) {
+                if (str === null || str === undefined) return '';
+                return String(str)
+                    .replace(/&/g, '&amp;')
+                    .replace(/</g, '&lt;')
+                    .replace(/>/g, '&gt;')
+                    .replace(/"/g, '&quot;')
+                    .replace(/'/g, '&#39;');
+            }
+
+            function getCsrfToken() {
+                const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]*)/);
+                return match ? decodeURIComponent(match[1]) : '';
+            }
+
             function formatTime(dtStr) {
                 if (!dtStr) return '-';
-                return dtStr.substring(11, 16);
+                return escapeHtml(String(dtStr).substring(11, 16));
             }
 
             function loadModRequests() {
@@ -110,7 +125,7 @@
                             if (item.approvalStatus === 'APPROVED') {
                                 badge = '<span class="badge bg-success">承認済</span>';
                             } else if (item.approvalStatus === 'REJECTED') {
-                                badge = `<span class="badge bg-danger" title="${item.rejectReason || ''}">却下済</span>`;
+                                badge = `<span class="badge bg-danger" title="${escapeHtml(item.rejectReason || '')}">却下済</span>`;
                             }
 
                             const beforeText = item.beforeClockInAt
@@ -131,13 +146,13 @@
 
                             return `
                                 <tr>
-                                    <td>${item.modRequestId}</td>
-                                    <td class="text-muted small">${item.createdAt ? item.createdAt.substring(0, 10) : '-'}</td>
-                                    <td class="fw-bold">${item.staffName}</td>
-                                    <td>${item.workDate}</td>
+                                    <td>${escapeHtml(item.modRequestId)}</td>
+                                    <td class="text-muted small">${item.createdAt ? escapeHtml(String(item.createdAt).substring(0, 10)) : '-'}</td>
+                                    <td class="fw-bold">${escapeHtml(item.staffName)}</td>
+                                    <td>${escapeHtml(item.workDate)}</td>
                                     <td>${beforeText}</td>
                                     <td class="text-primary">${reqText}</td>
-                                    <td class="text-start" style="max-width: 200px;"><small>${item.reason || ''}</small></td>
+                                    <td class="text-start" style="max-width: 200px;"><small>${escapeHtml(item.reason || '')}</small></td>
                                     <td>${badge}</td>
                                     <td>${actionBtns}</td>
                                 </tr>
@@ -147,7 +162,7 @@
                         attachListeners();
                     })
                     .catch(err => {
-                        tbody.innerHTML = `<tr><td colspan="9" class="py-4 text-danger">読み込みエラー: ${err}</td></tr>`;
+                        tbody.innerHTML = `<tr><td colspan="9" class="py-4 text-danger">読み込みエラー: ${escapeHtml(err)}</td></tr>`;
                     });
             }
 
@@ -160,9 +175,12 @@
                             return;
                         }
 
-                        fetch(`/api/attendance/mod-requests/${modRequestId}/review`, {
+                        fetch(`/api/attendance/mod-requests/${encodeURIComponent(modRequestId)}/review`, {
                             method: 'POST',
-                            headers: {'Content-Type': 'application/json'},
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'X-XSRF-TOKEN': getCsrfToken()
+                            },
                             body: JSON.stringify({ action: 'APPROVE' })
                         })
                         .then(res => res.json())
@@ -199,9 +217,12 @@
                     return;
                 }
 
-                fetch(`/api/attendance/mod-requests/${modRequestId}/review`, {
+                fetch(`/api/attendance/mod-requests/${encodeURIComponent(modRequestId)}/review`, {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-XSRF-TOKEN': getCsrfToken()
+                    },
                     body: JSON.stringify({
                         action: 'REJECT',
                         rejectReason: reason

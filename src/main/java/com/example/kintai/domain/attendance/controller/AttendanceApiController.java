@@ -6,6 +6,8 @@ import com.example.kintai.global.common.ApiResponse;
 import com.example.kintai.global.security.CustomUserDetails;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -69,15 +71,16 @@ public class AttendanceApiController {
     }
 
     /**
-     * 勤怠修正申請登録 API（スタッフ申請）
+     * 勤怠修正申請登録 API（スタッフ申請専用）
      */
     @PostMapping("/mod-request")
+    @PreAuthorize("hasRole('STAFF')")
     public ResponseEntity<ApiResponse<Long>> requestModification(
             @Valid @RequestBody AttendanceModRequestDto requestDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
-        if (userDetails == null || userDetails.getStoreStaffId() == null) {
-            throw new org.springframework.security.access.AccessDeniedException("スタッフ認証セッションが必要です。");
+        if (userDetails == null || !"ROLE_STAFF".equals(userDetails.getRole()) || userDetails.getStoreStaffId() == null) {
+            throw new AccessDeniedException("スタッフ認証セッションが必要です。");
         }
         requestDto.setStoreStaffId(userDetails.getStoreStaffId());
         if (userDetails.getStoreId() != null) {
@@ -88,23 +91,40 @@ public class AttendanceApiController {
     }
 
     /**
+     * スタッフ本人の勤怠修正申請一覧取得 API（スタッフ専用・IDOR防御）
+     */
+    @GetMapping("/mod-requests/my")
+    @PreAuthorize("hasRole('STAFF')")
+    public ResponseEntity<ApiResponse<List<AttendanceModResponseDto>>> getMyModRequests(
+            @RequestParam(name = "status", required = false) String status,
+            @AuthenticationPrincipal CustomUserDetails userDetails
+    ) {
+        if (userDetails == null || !"ROLE_STAFF".equals(userDetails.getRole()) || userDetails.getStoreStaffId() == null) {
+            throw new AccessDeniedException("スタッフ認証セッションが必要です。");
+        }
+        List<AttendanceModResponseDto> list = attendanceService.getMyModRequests(userDetails.getStoreStaffId(), status);
+        return ResponseEntity.ok(ApiResponse.ok(list));
+    }
+
+    /**
      * 勤怠修正申請一覧取得 API（店長・管理者用）
      */
     @GetMapping("/mod-requests")
+    @PreAuthorize("hasRole('OWNER')")
     public ResponseEntity<ApiResponse<List<AttendanceModResponseDto>>> getModRequests(
             @RequestParam(name = "storeId", required = false) Long storeId,
             @RequestParam(name = "status", required = false) String status,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
-            throw new org.springframework.security.access.AccessDeniedException("オーナー権限が必要です。");
+            throw new AccessDeniedException("オーナー権限が必要です。");
         }
         Long targetStoreId = (storeId != null) ? storeId : userDetails.getStoreId();
         if (targetStoreId == null) {
             throw new IllegalArgumentException("対象店舗IDが指定されていません。");
         }
         if (userDetails.getStoreId() != null && !userDetails.getStoreId().equals(targetStoreId)) {
-            throw new org.springframework.security.access.AccessDeniedException("アクセス権限のない店舗です。(ID: " + targetStoreId + ")");
+            throw new AccessDeniedException("アクセス権限のない店舗です。");
         }
 
         List<AttendanceModResponseDto> list = attendanceService.getModRequests(targetStoreId, status);
@@ -115,13 +135,14 @@ public class AttendanceApiController {
      * 勤怠修正申請の承認・却下審査 API（店長・オーナー用）
      */
     @PostMapping("/mod-requests/{modRequestId}/review")
+    @PreAuthorize("hasRole('OWNER')")
     public ResponseEntity<ApiResponse<Void>> reviewModification(
             @PathVariable("modRequestId") Long modRequestId,
             @Valid @RequestBody AttendanceModReviewDto reviewDto,
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
-            throw new org.springframework.security.access.AccessDeniedException("オーナー権限が必要です。");
+            throw new AccessDeniedException("オーナー権限が必要です。");
         }
         Long reviewerId = userDetails.getMemberId();
         attendanceService.reviewModification(modRequestId, reviewerId, reviewDto);

@@ -8,6 +8,7 @@ import com.example.kintai.domain.attendance.dto.AttendanceModReviewDto;
 import com.example.kintai.domain.attendance.dto.AttendancePunchDto;
 import com.example.kintai.domain.attendance.mapper.AttendanceMapper;
 import com.example.kintai.domain.member.mapper.MemberMapper;
+import com.example.kintai.domain.payroll.service.PayrollService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -408,6 +409,7 @@ class AttendanceServiceTest {
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
         when(attendance.findModBreaksByRequestId(REQUEST, "REQUESTED")).thenReturn(java.util.Collections.emptyList());
         when(attendance.findById(ATTENDANCE)).thenReturn(att);
+        when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
 
         AttendanceModReviewDto review = new AttendanceModReviewDto();
         review.setAction("APPROVE");
@@ -453,5 +455,101 @@ class AttendanceServiceTest {
         AttendanceDto closed = service.forceCloseAttendance(ATTENDANCE, REVIEWER, "即時締め");
         assertEquals("COMPLETED", closed.getAttendanceStatus());
         verify(attendance, never()).insertBreak(any());
+    }
+
+    @Test
+    @DisplayName("勤怠修正承認時にDRAFT給与再計算が連携され、却下時は理由必須および再計算連携が行われること")
+    void reviewModificationTriggersDraftPayrollRecalculationOnApproveAndReject() {
+        PayrollService payrollService = mock(PayrollService.class);
+        AttendanceService serviceWithPayroll = new AttendanceService(attendance, members, payrollService);
+
+        LocalDate workDate = LocalDate.of(2026, 12, 5);
+        AttendanceModResponseDto pending = new AttendanceModResponseDto();
+        pending.setModRequestId(REQUEST);
+        pending.setStoreStaffId(STAFF);
+        pending.setStoreId(STORE);
+        pending.setApprovalStatus("PENDING");
+        pending.setAttendanceId(ATTENDANCE);
+        pending.setWorkDate(workDate);
+        pending.setRequestedClockInAt(workDate.atTime(9, 0));
+        pending.setRequestedClockOutAt(workDate.atTime(18, 0));
+        pending.setRequestedBreakMinutes(60);
+
+        AttendanceDto att = existing("COMPLETED");
+        att.setWorkDate(workDate);
+
+        when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.findMemberIdByStaffId(STAFF)).thenReturn(999L);
+        when(attendance.isPayrollConfirmedForDate(STAFF, workDate)).thenReturn(false);
+        when(attendance.findModBreaksByRequestId(REQUEST, "REQUESTED")).thenReturn(java.util.Collections.emptyList());
+        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+        when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
+
+        AttendanceModReviewDto approve = new AttendanceModReviewDto();
+        approve.setAction("APPROVE");
+        serviceWithPayroll.reviewModification(REQUEST, REVIEWER, approve);
+
+        assertEquals(480, att.getNetWorkMinutes());
+        assertEquals(0, att.getOvertimeMinutes());
+        verify(payrollService).recalculateDraftPayrollsImpactedByDate(STAFF, workDate);
+
+        // 却下時は理由必須
+        AttendanceModReviewDto blankReject = new AttendanceModReviewDto();
+        blankReject.setAction("REJECT");
+        blankReject.setRejectReason("   ");
+        assertThrows(IllegalArgumentException.class, () -> serviceWithPayroll.reviewModification(REQUEST, REVIEWER, blankReject));
+
+        when(attendance.updateModRequestReview(eq(REQUEST), eq("REJECTED"), eq(REVIEWER), eq("打刻記録と不一致"), any())).thenReturn(1);
+        AttendanceModReviewDto validReject = new AttendanceModReviewDto();
+        validReject.setAction("REJECT");
+        validReject.setRejectReason("打刻記録と不一致");
+        serviceWithPayroll.reviewModification(REQUEST, REVIEWER, validReject);
+
+        verify(payrollService, times(2)).recalculateDraftPayrollsImpactedByDate(STAFF, workDate);
+    }
+
+    @Test
+    @DisplayName("自己承認・競合二重承認・対象勤怠欠損・重複PENDING申請を遮断すること")
+    void reviewAndRequestGuardAgainstSelfApprovalDoubleReviewAndDuplicates() {
+        LocalDate workDate = LocalDate.of(2026, 12, 6);
+
+        // 1. 同一日重複PENDING申請の遮断
+        AttendanceModRequestDto dupReq = new AttendanceModRequestDto();
+        dupReq.setStoreStaffId(STAFF);
+        dupReq.setStoreId(STORE);
+        dupReq.setWorkDate(workDate);
+        dupReq.setRequestedClockInAt(workDate.atTime(9, 0));
+        dupReq.setRequestedClockOutAt(workDate.atTime(18, 0));
+        when(attendance.countPendingModRequests(STAFF, workDate, null)).thenReturn(1);
+        assertThrows(IllegalStateException.class, () -> service.requestModification(dupReq));
+
+        // 2. 自己承認の遮断
+        AttendanceModResponseDto selfPending = new AttendanceModResponseDto();
+        selfPending.setModRequestId(REQUEST);
+        selfPending.setStoreStaffId(STAFF);
+        selfPending.setStoreId(STORE);
+        selfPending.setApprovalStatus("PENDING");
+        selfPending.setWorkDate(workDate);
+        selfPending.setRequestedClockInAt(workDate.atTime(9, 0));
+        selfPending.setRequestedClockOutAt(workDate.atTime(18, 0));
+        when(attendance.findModRequestById(REQUEST)).thenReturn(selfPending);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+        when(attendance.findMemberIdByStaffId(STAFF)).thenReturn(REVIEWER);
+
+        AttendanceModReviewDto approve = new AttendanceModReviewDto();
+        approve.setAction("APPROVE");
+        assertThrows(AccessDeniedException.class, () -> service.reviewModification(REQUEST, REVIEWER, approve));
+
+        // 3. CAS 更新0件（競合二重承認）の遮断
+        when(attendance.findMemberIdByStaffId(STAFF)).thenReturn(999L);
+        when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(0);
+        assertThrows(IllegalStateException.class, () -> service.reviewModification(REQUEST, REVIEWER, approve));
+
+        // 4. attendanceId指定ありでfindByIdがnullの場合の遮断
+        selfPending.setAttendanceId(ATTENDANCE);
+        when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
+        when(attendance.findById(ATTENDANCE)).thenReturn(null);
+        assertThrows(IllegalStateException.class, () -> service.reviewModification(REQUEST, REVIEWER, approve));
     }
 }
