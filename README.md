@@ -3,7 +3,7 @@
 [![KINTAI CI Gate](https://github.com/KBG183/kintai-saas-refactored/actions/workflows/ci.yml/badge.svg)](https://github.com/KBG183/kintai-saas-refactored/actions/workflows/ci.yml)
 [![Zero-Korean Gate](https://img.shields.io/badge/Zero--Korean-Passed-brightgreen.svg)]()
 [![Deterministic Gate](https://img.shields.io/badge/ArchUnit-Pass-blue.svg)]()
-[![Hybrid AI Pipeline](https://img.shields.io/badge/Pipeline-Qwen%2027B%20%7C%20Claude%20%7C%20Codex-orange.svg)]()
+[![Hybrid AI Pipeline](https://img.shields.io/badge/Pipeline-Qwen%2035B%20%7C%20Claude%20%7C%20Codex-orange.svg)]()
 
 > **日本の労働基準法第37条に準拠した、アルバイト勤怠・シフト・給与管理システム（リファクタリング成果物）**  
 > 
@@ -34,7 +34,7 @@ flowchart LR
 |:---:|---|---|
 | **Phase 1**<br>KINTAI Core | [KBG183/kintai-management](https://github.com/KBG183/kintai-management)<br>![Completed](https://img.shields.io/badge/Status-Completed-gray) | **初期バックエンド実装・As-Builtベースライン**<br>・Spring Boot / MyBatis による勤怠・シフト・給与ドメインの基本実装<br>・98件のJUnit結合テストによる機能担保と初期動作実績の確立 |
 | **Phase 2**<br>SRS Triad Auditor | [KBG183/Hybrid-srs-triad-auditor](https://github.com/KBG183/Hybrid-srs-triad-auditor)<br>![Completed](https://img.shields.io/badge/Status-Completed-gray) | **多層AI交差検証・SRS逆工学・マスターDiff分析**<br>・Codex, Claude, Qwen 27B, C#静的リンターによる多層監査網<br>・Phase 1コードからSRSを逆生成し、全17要件のギャップおよび境界条件の欠陥を摘発 |
-| **Phase 3**<br>★ **現在地** | **[KBG183/kintai-saas-refactored](https://github.com/KBG183/kintai-saas-refactored)**<br>![Current Repository](https://img.shields.io/badge/Status-Active%20(Current%20Repo)-brightgreen) | **欠陥是正・アーキテクチャ再設計・5層AI自動検証（本リポジトリ）**<br>・労基法37条 6段階法定割増エンジン再設計（`BigDecimal`・50銭端数処理厳格化）<br>・シフト確定時の悲観的ロック（`SELECT ... FOR UPDATE`）同時実行制御<br>・GitHub Actions CI + 自社GPU Qwen 27B + Cloud AI Fail-Closed 統合ゲート |
+| **Phase 3**<br>★ **現在地** | **[KBG183/kintai-saas-refactored](https://github.com/KBG183/kintai-saas-refactored)**<br>![Current Repository](https://img.shields.io/badge/Status-Completed%20(Current%20Repo)-brightgreen) | **欠陥是正・アーキテクチャ再設計・5層AI自動検証（本リポジトリ）**<br>・労基法37条 6段階法定割増エンジン再設計（`BigDecimal`・50銭端数処理厳格化）<br>・シフト確定時の悲観的ロック（`SELECT ... FOR UPDATE`）同時実行制御<br>・GitHub Actions CI + 自社GPU Qwen 35B + Cloud AI Fail-Closed 統合ゲート |
 
 ---
 
@@ -185,13 +185,13 @@ erDiagram
   - Windows (`powershell`) および Linux CI (`pwsh`) の双方で QA スクリプト契約・ローカル識別子（絶対パス・私設IP等）の混入を自動検査。
 
 ### 2. 5層ハイブリッドAI交差検証システム (5-Tier Hybrid AI Pipeline)
-自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 27B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を運用しています。
+自社GPU（NVIDIA RTX 5070 Ti）によるローカル LLM（Qwen 35B）とクラウド AI（Claude, OpenAI Codex）を連携させた多重監査パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を運用しています。
 
 - **共通検証コアエンジン**: パイプラインのコア実装は別リポジトリ（**非公開コアモジュール `universal-audit-core`** / 現適用基準コミット: `4da3dc7`）として分離設計されており、本リポジトリは [project_manifest.json](project_manifest.json) と薄いラッパー群（`tools/scripts/`）を通じてドメイン固有ルールを注入する構成です。
 
 ```mermaid
 flowchart TD
-    A["Stage 1: Deterministic Gate<br>(./gradlew check: Compile / JUnit 5 / ArchUnit)"] --> B["Stage 2: Local Qwen 27B Funnel Screening<br>(git diff 自動解析 + 3大専門監査プロンプト注入)"]
+    A["Stage 1: Deterministic Gate<br>(./gradlew check: Compile / JUnit 5 / ArchUnit)"] --> B["Stage 2: Local Qwen 35B Funnel Screening<br>(git diff 自動解析 + 3大専門監査プロンプト注入)"]
     B --> C["Stage 3: Cloud AI Cross-Audit<br>(Claude: 労働法第37条 / Codex: 悲観的ロック並行制御)"]
     C --> D["Stage 4: Proof-First Citation Verifier<br>(実コード行番号・ハッシュ改ざん照合)"]
     D --> E["Stage 5: Fail-Closed Gate<br>(P0/P1重大欠陥検出時の自動ビルド・コミット遮断)"]
