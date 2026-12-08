@@ -30,6 +30,7 @@ public final class PayrollExcelExporter {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final int MAX_CELL_TEXT_LENGTH = 32767;
+    public static final int DEFAULT_MAX_EXPORT_ROWS = 50000;
     private static final int TITLE_ROW_INDEX = 0;
     private static final int META_ROW_INDEX = 1;
     private static final int HEADER_ROW_INDEX = 3;
@@ -51,7 +52,8 @@ public final class PayrollExcelExporter {
         TRANSPORT_ALLOWANCE(12, "通勤手当", 14, true),
         GROSS_PAY(13, "総支給額", 15, true),
         CONFIRMED_AT(14, "確定日時", 19, false),
-        PAID_AT(15, "支払日時", 19, false);
+        PAID_AT(15, "支払日時", 19, false),
+        RECONCILE(16, "検算", 13, false);
 
         final int index;
         final String header;
@@ -85,9 +87,19 @@ public final class PayrollExcelExporter {
     }
 
     public static byte[] exportToExcel(String targetYearMonth, List<PayrollDto> payrollList, Clock clock) throws IOException {
+        return exportToExcel(targetYearMonth, payrollList, clock, DEFAULT_MAX_EXPORT_ROWS);
+    }
+
+    static byte[] exportToExcel(String targetYearMonth, List<PayrollDto> payrollList, Clock clock, int maxRows) throws IOException {
+        if (maxRows <= 0) {
+            throw new IllegalArgumentException("最大出力行数は1以上である必要があります: " + maxRows);
+        }
         String canonicalYearMonth = parseAndValidateYearMonth(targetYearMonth);
         Clock effectiveClock = clock != null ? clock : Clock.systemDefaultZone();
         List<PayrollDto> rows = payrollList != null ? payrollList : List.of();
+        if (rows.size() > maxRows) {
+            throw new IllegalArgumentException("出力件数が上限(" + maxRows + "件)を超えています: " + rows.size() + "件");
+        }
 
         try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             String safeSheetName = WorkbookUtil.createSafeSheetName("給与台帳_" + canonicalYearMonth);
@@ -103,15 +115,19 @@ public final class PayrollExcelExporter {
                 writeEmptyNoticeRow(sheet, currentRowIdx++, styles);
                 writeEmptyTotalsRow(sheet, currentRowIdx, styles);
             } else {
+                int mismatchCount = 0;
                 for (PayrollDto p : rows) {
                     if (p == null) {
                         throw new IllegalArgumentException("給与データ行にnullが含まれています。");
                     }
-                    validateAndReconcileRow(p);
-                    writeDataRow(sheet, currentRowIdx++, p, styles);
+                    boolean matched = validateAndReconcileRow(p);
+                    if (!matched) {
+                        mismatchCount++;
+                    }
+                    writeDataRow(sheet, currentRowIdx++, p, matched, styles);
                 }
                 int dataEndRowIdx = currentRowIdx - 1;
-                writeFormulaTotalsRow(sheet, currentRowIdx, DATA_START_ROW_INDEX, dataEndRowIdx, styles);
+                writeFormulaTotalsRow(sheet, currentRowIdx, DATA_START_ROW_INDEX, dataEndRowIdx, mismatchCount, styles);
             }
 
             applyColumnWidthsAndPrintSetup(sheet);
@@ -215,7 +231,7 @@ public final class PayrollExcelExporter {
         }
     }
 
-    private static void writeDataRow(Sheet sheet, int rowIdx, PayrollDto p, Styles styles) {
+    private static void writeDataRow(Sheet sheet, int rowIdx, PayrollDto p, boolean reconciled, Styles styles) {
         Row row = sheet.createRow(rowIdx);
         row.setHeightInPoints(20);
 
@@ -260,6 +276,10 @@ public final class PayrollExcelExporter {
         Cell paidCell = row.createCell(LedgerColumn.PAID_AT.index);
         paidCell.setCellValue(formatDateTime(p.getPaidAt()));
         paidCell.setCellStyle(styles.centerText);
+
+        Cell reconcileCell = row.createCell(LedgerColumn.RECONCILE.index);
+        reconcileCell.setCellValue(reconciled ? "OK" : "MISMATCH");
+        reconcileCell.setCellStyle(styles.centerText);
     }
 
     private static void writeFormulaTotalsRow(
@@ -267,6 +287,7 @@ public final class PayrollExcelExporter {
             int totalRowIdx,
             int dataStartRowIdx,
             int dataEndRowIdx,
+            int mismatchCount,
             Styles styles
     ) {
         Row totalRow = sheet.createRow(totalRowIdx);
@@ -280,6 +301,9 @@ public final class PayrollExcelExporter {
             if (col == LedgerColumn.STAFF_ID) {
                 cell.setCellValue("合計");
                 cell.setCellStyle(styles.totalLabel);
+            } else if (col == LedgerColumn.RECONCILE) {
+                cell.setCellValue(mismatchCount == 0 ? "OK" : "MISMATCH:" + mismatchCount + "件");
+                cell.setCellStyle(styles.totalLabel);
             } else if (col.summable) {
                 String colLetter = CellReference.convertNumToColString(col.index);
                 cell.setCellFormula("SUM(" + colLetter + excelStartRow + ":" + colLetter + excelEndRow + ")");
@@ -291,7 +315,7 @@ public final class PayrollExcelExporter {
         }
     }
 
-    private static void validateAndReconcileRow(PayrollDto p) {
+    private static boolean validateAndReconcileRow(PayrollDto p) {
         String status = p.getPayrollStatus();
         if ("CONFIRMED".equals(status) || "PAID".equals(status)) {
             if (p.getBasePay() == null || p.getGrossPay() == null) {
@@ -307,7 +331,9 @@ public final class PayrollExcelExporter {
         if (!Objects.equals(expectedGross, actualGross)) {
             log.warn("Payroll grossPay mismatch detected: payrollId={}, staffId={}, expected={}, actual={}",
                     p.getPayrollId(), p.getStoreStaffId(), expectedGross, actualGross);
+            return false;
         }
+        return true;
     }
 
     static String sanitizeTextCell(String rawValue) {

@@ -6,7 +6,7 @@
 2. **フォーマットおよび表記保護**:
    - 時間範囲や数値範囲の表記にはバッククォート（例: `18:00 ~ 23:00`）またはエスケープを使用し、取り消し線の誤発生を防止する。
 3. **ローカル監査モデルのスペック**:
-   - メインモデル: `qwen3.8:27b`（Ollama実行タグ: `qwen27b:latest`、自社リモートGPU加速環境）
+   - メインモデル: `qwen4-35b-96k:latest`（`qa-profile.json` `models.qwen_model` 準拠、自社リモートGPU加速環境）
    - 最上位規約: `GEMINI.md` が最上位SSOTであり、本規約はその施行細則として機能する。
 
 ---
@@ -15,24 +15,24 @@
 本プロジェクトは単一障害点および特定モデルへの依存を排除し、決定論的静的解析と多重AIによる厳格なFail-Closedパイプラインを運用する。また、自己実装の自己監査によるバイアスを排除するため、実装担当に応じた交差監査モード（Mode 1 / Mode 2）をサポートする：
 
 - **運用モード（Cross-Role Operation Modes）**:
-  - **Mode 1（標準・Antigravity主導）**: 実装者＝Antigravity / L2・L3監査陣＝`Qwen 27B + Claude + Codex`
-  - **Mode 2（Codex主導）**: 実装者＝OpenAI Codex / L2・L3監査陣＝`Qwen 27B + Claude + Antigravity`（Codexは監査から除外され自己監査を防止）
+  - **Mode 1（標準・Antigravity主導）**: 実装者＝Antigravity / L2・L3監査陣＝`Qwen 35B + Claude + Codex`
+  - **Mode 2（Codex主導）**: 実装者＝OpenAI Codex / L2・L3監査陣＝`Qwen 35B + Claude + Antigravity`（Codexは監査から除外され自己監査を防止）
 - **L0: 決定論的ゲート（`./gradlew check`）**:
   - 費用0円の高速Fail-Fastゲート。
   - コンパイル検証、JUnit 5単体/統合テスト、ArchUnit（給与・サービス層の浮動小数点型禁止、レイヤ分離規則）、MyBatis SQLインジェクション静的検知（`${}`禁止）、Zero-Korean検証を包括実行。
-- **L1: 日常インナーループ（ローカル Qwen 27B 単独・規則別狭小プロンプト）**:
+- **L1: 日常インナーループ（ローカル Qwen 35B 単独・規則別狭小プロンプト）**:
   - コスト0円。開発作業中の即時フィードバック専用（アドバイザリ）。`run_kintai_pipeline.ps1 -Track L1` または `audit_with_hermes.ps1` で反復実行。
   - IDOR有無、ロック獲得順序、37条端数処理など、単一ルールに特化した狭小プロンプトで高速反復スキャン。
 - **L2: マスタアウターゲート順次並行（Sequential Circuit Breaker & Start-Job Fan-out）**:
   - スプリント締め時または検証時に実行（`-Track L2` または `ALL`）。
-  - L1（Qwen 27B）の検証済みPASSを事前条件とし、Qwenで欠陥検知時はクラウド呼出を直ちに遮断。PASS確認後にMode 1では `Claude + Codex`、Mode 2では `Claude + Antigravity` を並行起動。
+  - L1（Qwen 35B）の検証済みPASSを事前条件とし、Qwenで欠陥検知時はクラウド呼出を直ちに遮断。PASS確認後にMode 1では `Claude + Codex`、Mode 2では `Claude + Antigravity` を並行起動。
   - 各モデルは独立して `git diff` を検証し、全Findingを構造化JSON `[ファイル:行, 主張, 失敗シナリオ(入力値→不正結果)]` で出力。
 - **L3: 実証引用・相互反証および失敗テスト機械再現（Proof-First & Cross-Rebuttal）**:
   - 最優先証拠: 指摘された失敗シナリオを失敗するJUnit 5テストに変換し `./gradlew check` で機械再現。再現されない空論は即時却下。
   - 相互反証: 各モデルの指摘をコードに基づき反証し、反証不能な指摘のみ真の欠陥と判定。見解不一致時のみ人間にエスカレーション。
 - **L4: Fail-Closed判定および監査台帳保存**:
   - 未解決のP0/P1重大欠陥が存在する場合、ビルドを非ゼロ終了コードで遮断（Fail-Closed）。P2以下は非遮断（Advisory）として `l4_advisory_findings.json` に記録する。
-  - L2は同一ブランチにつき最終コミット直前1回（1-Shot）のみ実行し、L2で検出されたP0/P1是正後の収束検証は `L0 (./gradlew check)` ＋ `L1 (ローカル Qwen 27B)` のみで完結させる。
+  - L2は同一ブランチにつき最終コミット直前1回（1-Shot）のみ実行し、L2で検出されたP0/P1是正後の収束検証は `L0 (./gradlew check)` ＋ `L1 (ローカル Qwen 35B)` のみで完結させる。
   - 全検証ログを `audit/runs/` 配下に領収書として永続化。
 
 ---
@@ -41,7 +41,7 @@
 
 ```mermaid
 flowchart LR
-    A["L0: Deterministic Gate<br>(./gradlew check)"] --> B["L1: Inner Loop<br>(Local Qwen 27B)"]
+    A["L0: Deterministic Gate<br>(./gradlew check)"] --> B["L1: Inner Loop<br>(Local Qwen 35B)"]
     B --> C["L2: Independent Parallel<br>(Qwen + Claude + Codex)"]
     C --> D["L3: Evidence & Test Rebuttal<br>(Failing Test / Cross-Judge)"]
     D --> E["L4: Fail-Closed Gate<br>(Human Override / Final Pass)"]

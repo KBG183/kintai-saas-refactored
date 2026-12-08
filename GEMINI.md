@@ -8,7 +8,7 @@
 ## 1. 目的および5層ハイブリッド検証アーキテクチャ
 本規約は、プロジェクトにおけるコード品質および労務計算の整合性を担保するための最上位基準である。特定AIモデルへの依存や単一障害点、自己監査バイアスを防ぐため、`AGENTS.md` で定義された2-Track（L0~L4）および交差運用モード（Mode 1: Antigravity主導 / Mode 2: Codex主導）Fail-Closed検証体制を維持する：
 - **Stage 1: 決定論的ゲート (`./gradlew check`)**: コンパイル検証、JUnit 5単体・統合テスト、ArchUnit（給与・サービス層の浮動小数点型禁止、レイヤ分離）、MyBatis `${}` SQLインジェクション静的検知、Zero-Korean検証を実行する。
-- **Stage 2: ローカルファネルおよび順次回路遮断（L1インナーループ: `qwen3.8:27b` / Ollamaタグ `qwen27b:latest`）**: 自社GPU（RTX 5070 Ti）環境で規則別高速スキャンを実施。欠陥検知時または異常終了時は、課金API保護のためクラウドAI実行を直ちに遮断（Fail-Fast）する。
+- **Stage 2: ローカルファネルおよび順次回路遮断（L1インナーループ: `qwen4-35b-96k:latest` / `qa-profile.json` `models.qwen_model` 準拠）**: 自社GPU（RTX 5070 Ti）環境で規則別高速スキャンを実施。欠陥検知時または異常終了時は、課金API保護のためクラウドAI実行を直ちに遮断（Fail-Fast）する。
 - **Stage 3: 独立並行アウターゲート（L2マスター検証: Claude Sonnet 5.5 + Codex CLI）**: Stage 2の検証済みPASSを確認後、労働基準法第37条および並行処理・IDORの深層クロス監査を並行実行する。
 - **Stage 4: 実証引用・相互反証および失敗テスト機械再現 (Proof-First & Test Rebuttal)**: 監査レポート内の `[相対パス:行番号]` 引用と実コードの照合を行う。さらに指摘された失敗シナリオを失敗するJUnit 5テストに変換して `./gradlew check` で機械再現し、モデル間相互反証（Claudeの指摘をCodexが検証、Codexの指摘をClaudeが検証）で不一致となった案件のみユーザーにエスカレーションする。
 - **Stage 5: Fail-Closed判定および監査台帳保存**: 未解決のP0/P1重大欠陥またはパース不整合を検知した場合、パイプライン（`tools/scripts/run_kintai_pipeline.ps1`）を非ゼロ終了コードで遮断し、`audit/runs/` 配下に検証ログを保存する。緊急時または誤検知確定時は、明示的な `-HumanOverrideReason "<理由>"` パラメータが付与された場合のみ例外的にパス（PASS_WITH_OVERRIDE）を許可する。

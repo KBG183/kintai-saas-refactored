@@ -148,6 +148,39 @@ class PayrollExcelExporterTest {
         }
     }
 
+    @Test
+    @DisplayName("Should flag grossPay mismatch in reconcile column while preserving stored grossPay")
+    void exportToExcelFlagsGrossPayMismatch() throws IOException {
+        PayrollDto mismatched = buildPayroll(401L, "Mismatch User", "CONFIRMED", 1000, 1, 480, 0, 0,
+                8000, 0, 0, 0, 0, 9999);
+
+        byte[] bytes = PayrollExcelExporter.exportToExcel("2026-12", List.of(mismatched), FIXED_CLOCK);
+
+        try (Workbook wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))) {
+            Sheet sheet = wb.getSheetAt(0);
+            assertThat(sheet.getRow(3).getCell(16).getStringCellValue()).isEqualTo("検算");
+            assertThat(sheet.getRow(4).getCell(13).getNumericCellValue()).isEqualTo(9999d);
+            assertThat(sheet.getRow(4).getCell(16).getStringCellValue()).isEqualTo("MISMATCH");
+            assertThat(sheet.getRow(5).getCell(16).getStringCellValue()).isEqualTo("MISMATCH:1件");
+        }
+    }
+
+    @Test
+    @DisplayName("Should allow up to maxRows and reject maxRows + 1 before building workbook")
+    void exportToExcelEnforcesMaxRowsLimit() throws IOException {
+        PayrollDto row1 = buildPayroll(501L, "Row1", "CONFIRMED", 1000, 1, 480, 0, 0,
+                8000, 0, 0, 0, 0, 8000);
+        PayrollDto row2 = buildPayroll(502L, "Row2", "CONFIRMED", 1000, 1, 480, 0, 0,
+                8000, 0, 0, 0, 0, 8000);
+
+        byte[] allowedBytes = PayrollExcelExporter.exportToExcel("2026-12", List.of(row1, row2), FIXED_CLOCK, 2);
+        assertThat(allowedBytes).isNotEmpty();
+
+        assertThatThrownBy(() -> PayrollExcelExporter.exportToExcel("2026-12", List.of(row1, row2), FIXED_CLOCK, 1))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("上限(1件)");
+    }
+
     private static PayrollDto buildPayroll(
             Long staffId,
             String name,

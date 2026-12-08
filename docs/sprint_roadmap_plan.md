@@ -26,7 +26,7 @@
 
 ## 📋 5層AI検証パイプライン摘発欠陥バックログ管理キュー (Defect Queue)
 
-多層AIパイプライン（Qwen 27B / Claude Sonnet 3.7 / OpenAI Codex）により特定・検証された全是正対象キュー。各スプリント着手時および基盤整備時に該当項目を解消する。
+多層AIパイプライン（Qwen 35B / Claude / OpenAI Codex）により特定・検証された全是正対象キュー。各スプリント着手時および基盤整備時に該当項目を解消する。
 
 ### [Infra: 検証パイプライン・リンター基盤] 7大インフラ欠陥是正キュー
 - [x] **DEFECT-INFRA-01**: `tools/scripts/call_codex.ps1` - プロンプト文字列内の空白・改行による引数誤認識（NativeCommandError）防止（`-Prompt` 受領時の一時ファイル安全バイパス化）。
