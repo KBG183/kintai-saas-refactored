@@ -554,4 +554,26 @@ class AttendanceServiceTest {
         when(attendance.findById(ATTENDANCE)).thenReturn(null);
         assertThrows(IllegalStateException.class, () -> service.reviewModification(REQUEST, REVIEWER, approve));
     }
+
+    @Test
+    @DisplayName("新規打刻漏れ修正申請時にbeforeBreakMinutesへ0が初期設定されること")
+    void setsZeroBeforeBreakMinutesForNewModRequest() {
+        LocalDate workDate = LocalDate.of(2026, 12, 7);
+        AttendanceModRequestDto req = new AttendanceModRequestDto();
+        req.setStoreStaffId(STAFF);
+        req.setStoreId(STORE);
+        req.setWorkDate(workDate);
+        req.setRequestedClockInAt(workDate.atTime(9, 0));
+        req.setRequestedClockOutAt(workDate.atTime(18, 0));
+        req.setRequestedBreakMinutes(60);
+        req.setReason("打刻忘れ");
+
+        when(attendance.isPayrollConfirmedForDate(STAFF, workDate)).thenReturn(false);
+        when(attendance.countPendingModRequests(STAFF, workDate, null)).thenReturn(0);
+
+        service.requestModification(req);
+
+        assertEquals(0, req.getBeforeBreakMinutes());
+        verify(attendance).insertModRequest(req);
+    }
 }

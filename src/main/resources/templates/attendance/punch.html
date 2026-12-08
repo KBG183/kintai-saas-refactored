@@ -18,8 +18,8 @@
                         <div class="col-md-6">
                             <label class="form-label fw-bold">打刻スタッフ選択 (テスト用)</label>
                             <select class="form-select form-select-lg text-center" id="selectStaff">
-                                <option value="1" selected>山田 太郎 (Staff ID: 1)</option>
-                                <option value="2">佐藤 花子 (Staff ID: 2)</option>
+                                <option value="1" selected>佐藤 花子 (Staff ID: 1)</option>
+                                <option value="2">鈴木 一郎 (Staff ID: 2)</option>
                             </select>
                         </div>
                     </div>
@@ -169,12 +169,12 @@
 
                 const payload = {
                     storeStaffId: parseInt(staffId),
-                    reqWorkDate: workDate,
-                    reqClockInAt: `${workDate}T${clockIn}:00`,
-                    reqClockOutAt: `${workDate}T${clockOut}:00`,
-                    reqTotalBreakMinutes: parseInt(breakMin),
-                    modReason: reason,
-                    breaks: []
+                    workDate: workDate,
+                    requestedClockInAt: `${workDate}T${clockIn}:00`,
+                    requestedClockOutAt: `${workDate}T${clockOut}:00`,
+                    requestedBreakMinutes: parseInt(breakMin),
+                    reason: reason,
+                    requestedBreaks: []
                 };
 
                 fetch('/api/attendance/mod-request', {

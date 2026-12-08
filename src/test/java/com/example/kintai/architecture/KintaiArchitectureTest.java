@@ -92,6 +92,16 @@ class KintaiArchitectureTest {
     }
 
     @Test
+    void mapperSelectMethodsMustNotReturnVoid() {
+        ArchRule rule = methods()
+                .that().areDeclaredInClassesThat().resideInAPackage("..mapper..")
+                .and().haveNameMatching("^(lock|find|count|is|exists).*")
+                .should().notHaveRawReturnType(void.class)
+                .allowEmptyShould(true);
+        rule.check(importedClasses);
+    }
+
+    @Test
     void mybatisMappersMustNotUseDollarSignInterpolation() throws IOException {
         List<String> violations = new ArrayList<>();
         Pattern unsafeInterpolation = Pattern.compile("\\$\\{");

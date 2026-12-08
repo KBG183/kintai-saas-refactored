@@ -143,7 +143,7 @@
           AND payroll_status IN ('CONFIRMED', 'PAID')
     </select>
 
-    <select id="lockStoreStaffForUpdate">
+    <select id="lockStoreStaffForUpdate" resultType="java.lang.Long">
         SELECT store_staff_id
         FROM store_staff
         WHERE store_staff_id = #{storeStaffId}
@@ -244,7 +244,7 @@
             r.attendance_id,
             r.store_id,
             r.store_staff_id,
-            m.full_name AS staff_name,
+            m.name AS staff_name,
             r.work_date,
             r.before_clock_in_at,
             r.before_clock_out_at,
@@ -255,7 +255,7 @@
             r.reason,
             r.approval_status,
             r.reviewer_id,
-            rm.full_name AS reviewer_name,
+            rm.name AS reviewer_name,
             r.reviewed_at,
             r.reject_reason,
             r.created_at
@@ -277,7 +277,7 @@
             r.attendance_id,
             r.store_id,
             r.store_staff_id,
-            m.full_name AS staff_name,
+            m.name AS staff_name,
             r.work_date,
             r.before_clock_in_at,
             r.before_clock_out_at,
@@ -288,7 +288,7 @@
             r.reason,
             r.approval_status,
             r.reviewer_id,
-            rm.full_name AS reviewer_name,
+            rm.name AS reviewer_name,
             r.reviewed_at,
             r.reject_reason,
             r.created_at
@@ -334,7 +334,7 @@
             r.attendance_id,
             r.store_id,
             r.store_staff_id,
-            m.full_name AS staff_name,
+            m.name AS staff_name,
             r.work_date,
             r.before_clock_in_at,
             r.before_clock_out_at,
@@ -345,7 +345,7 @@
             r.reason,
             r.approval_status,
             r.reviewer_id,
-            rm.full_name AS reviewer_name,
+            rm.name AS reviewer_name,
             r.reviewed_at,
             r.reject_reason,
             r.created_at

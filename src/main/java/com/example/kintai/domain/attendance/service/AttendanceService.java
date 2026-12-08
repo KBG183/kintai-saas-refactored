@@ -312,8 +312,10 @@ public class AttendanceService {
             }
             requestDto.setBeforeClockInAt(original.getClockInAt());
             requestDto.setBeforeClockOutAt(original.getClockOutAt());
-            requestDto.setBeforeBreakMinutes(original.getTotalBreakMinutes());
+            requestDto.setBeforeBreakMinutes(original.getTotalBreakMinutes() != null ? original.getTotalBreakMinutes() : 0);
             requestDto.setStoreId(original.getStoreId());
+        } else {
+            requestDto.setBeforeBreakMinutes(0);
         }
 
         if (requestDto.getStoreId() == null) {

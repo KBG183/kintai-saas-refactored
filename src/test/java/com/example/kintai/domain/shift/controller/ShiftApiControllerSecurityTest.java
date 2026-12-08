@@ -3,12 +3,14 @@ package com.example.kintai.domain.shift.controller;
 import com.example.kintai.config.SecurityConfig;
 import com.example.kintai.domain.member.dto.MemberDto;
 import com.example.kintai.domain.shift.service.ShiftService;
+import com.example.kintai.global.exception.GlobalExceptionHandler;
 import com.example.kintai.global.security.CustomAccessDeniedHandler;
 import com.example.kintai.global.security.CustomAuthenticationEntryPoint;
 import com.example.kintai.global.security.CustomAuthenticationSuccessHandler;
 import com.example.kintai.global.security.CustomUserDetails;
 import com.example.kintai.global.security.CustomUserDetailsService;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,11 +27,13 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(ShiftApiController.class)
-@Import({SecurityConfig.class, CustomAccessDeniedHandler.class, CustomAuthenticationEntryPoint.class})
+@Import({SecurityConfig.class, CustomAccessDeniedHandler.class, CustomAuthenticationEntryPoint.class, GlobalExceptionHandler.class})
 class ShiftApiControllerSecurityTest {
     @Autowired
     private MockMvc mockMvc;
@@ -61,6 +65,26 @@ class ShiftApiControllerSecurityTest {
         } else {
             verify(shiftService).rejectShift(42L, "memo", 7L);
         }
+    }
+
+    @Test
+    void staffRequestForAnotherStaffReturns403InsteadOf500() throws Exception {
+        MemberDto member = new MemberDto();
+        member.setEmail("staff@example.invalid");
+        member.setRole("ROLE_STAFF");
+        member.setIsActive(true);
+        CustomUserDetails principal = new CustomUserDetails(member, 22L, 7L);
+
+        mockMvc.perform(post("/api/shifts/request")
+                        .with(user(principal))
+                        .cookie(new Cookie("XSRF-TOKEN", "shift-test-token"))
+                        .header("X-XSRF-TOKEN", "shift-test-token")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .content("{\"storeId\":7,\"storeStaffId\":99}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.success").value(false));
+        verifyNoInteractions(shiftService);
     }
 
     private static MockHttpServletRequestBuilder shiftRequest(String path, String role) {

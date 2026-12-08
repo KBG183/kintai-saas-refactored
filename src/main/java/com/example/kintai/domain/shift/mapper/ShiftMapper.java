@@ -51,7 +51,7 @@ public interface ShiftMapper {
     );
 
     // 排他制御: 同時更新防止のための悲観的ロック (SELECT ... FOR UPDATE)
-    void lockStoreStaffForUpdate(@Param("storeStaffId") Long storeStaffId);
+    Long lockStoreStaffForUpdate(@Param("storeStaffId") Long storeStaffId);
 
     List<Long> lockStoreStaffsByIdsForUpdate(
             @Param("storeStaffIds") List<Long> storeStaffIds,
