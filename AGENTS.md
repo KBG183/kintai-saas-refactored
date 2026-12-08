@@ -74,6 +74,6 @@ flowchart LR
 | **Day 5** | **完了** | `feature/shift-confirm` | 店舗管理者シフト確定トランザクション、**悲観的ロック（`SELECT ... FOR UPDATE`）** 同時実行制御 |
 | **Day 6** | **完了** | `feature/labor-calc-engine` | **日本労働基準法第37条 6段階法定割増精密計算エンジン** |
 | **Day 7** | **完了** | `feature/payroll-batch` | 月次給与自動集計バッチ、未処理勤怠ガード、1円単位端数処理（`HALF_UP`） |
-| **Day 8** | 待機 | `feature/payroll-excel` | Apache POI 5.2基盤 公式給与台帳Excelダウンロード |
+| **Day 8** | **完了** | `feature/payroll-excel` | Apache POI 5.2基盤 公式給与台帳Excelダウンロード |
 | **Day 9** | 待機 | `feature/mod-workflow` | 勤怠修正申請および管理者承認/却下決裁ワークフロー、監査証跡 |
 | **Day 10** | 待機 | `docs/final-dossier` | 多層AI全数クロス監査、Zero-Korean完全検証、最終ポートフォリオ整備 |

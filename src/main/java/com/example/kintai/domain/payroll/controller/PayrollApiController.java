@@ -6,8 +6,11 @@ import com.example.kintai.domain.payroll.dto.PayrollConfirmRequestDto;
 import com.example.kintai.domain.payroll.dto.PayrollDetailResponseDto;
 import com.example.kintai.domain.payroll.dto.PayrollDto;
 import com.example.kintai.domain.payroll.service.PayrollService;
+import com.example.kintai.domain.payroll.util.PayrollExcelExporter;
 import com.example.kintai.global.common.ApiResponse;
 import com.example.kintai.global.security.CustomUserDetails;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -20,6 +23,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/payroll")
 public class PayrollApiController {
@@ -40,7 +44,8 @@ public class PayrollApiController {
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) {
         validateStoreOwnerAccess(userDetails, storeId);
-        List<PayrollDto> list = payrollService.getPayrollsByStoreAndMonth(storeId, yearMonth);
+        String canonicalYearMonth = PayrollExcelExporter.parseAndValidateYearMonth(yearMonth);
+        List<PayrollDto> list = payrollService.getPayrollsByStoreAndMonth(storeId, canonicalYearMonth);
         return ResponseEntity.ok(ApiResponse.ok("給与一覧を取得しました。", list));
     }
 
@@ -109,12 +114,22 @@ public class PayrollApiController {
             @AuthenticationPrincipal CustomUserDetails userDetails
     ) throws IOException {
         validateStoreOwnerAccess(userDetails, storeId);
-        byte[] excelBytes = payrollService.exportPayrollToExcel(storeId, yearMonth);
+        String canonicalYearMonth = PayrollExcelExporter.parseAndValidateYearMonth(yearMonth);
+        byte[] excelBytes = payrollService.exportPayrollToExcel(storeId, canonicalYearMonth);
 
-        String fileName = URLEncoder.encode("給与台帳_" + yearMonth + ".xlsx", StandardCharsets.UTF_8).replace("+", "%20");
+        log.info("Payroll Excel exported: storeId={}, yearMonth={}, actor={}",
+                storeId, canonicalYearMonth, userDetails.getUsername());
+
+        String asciiFileName = "payroll_" + canonicalYearMonth.replace("-", "") + ".xlsx";
+        String utf8FileName = URLEncoder.encode("給与台帳_" + canonicalYearMonth + ".xlsx", StandardCharsets.UTF_8)
+                .replace("+", "%20");
 
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"; filename*=UTF-8''" + fileName)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + asciiFileName + "\"; filename*=UTF-8''" + utf8FileName)
+                .header("X-Content-Type-Options", "nosniff")
+                .cacheControl(CacheControl.noStore())
+                .contentLength(excelBytes.length)
                 .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                 .body(excelBytes);
     }
@@ -132,9 +147,9 @@ public class PayrollApiController {
         if (userDetails == null || !"ROLE_OWNER".equals(userDetails.getRole())) {
             throw new AccessDeniedException("オーナー権限が必要です。");
         }
-        PayrollDto header = payrollService.getPayrollHeader(payrollId);
+        PayrollDto header = fetchPayrollHeaderOrDeny(payrollId);
         if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(header.getStoreId())) {
-            throw new AccessDeniedException("他店舗の給与データにはアクセスできません。");
+            throw new AccessDeniedException("アクセス権限のない給与データです。");
         }
     }
 
@@ -142,18 +157,30 @@ public class PayrollApiController {
         if (userDetails == null) {
             throw new AccessDeniedException("認証が必要です。");
         }
-        PayrollDto header = payrollService.getPayrollHeader(payrollId);
+        PayrollDto header = fetchPayrollHeaderOrDeny(payrollId);
         Long payrollStoreId = header.getStoreId();
         Long staffId = header.getStoreStaffId();
 
         if ("ROLE_OWNER".equals(userDetails.getRole())) {
             if (userDetails.getStoreId() == null || !userDetails.getStoreId().equals(payrollStoreId)) {
-                throw new AccessDeniedException("他店舗の給与データにはアクセスできません。");
+                throw new AccessDeniedException("アクセス権限のない給与データです。");
             }
         } else {
             if (userDetails.getStoreStaffId() == null || !userDetails.getStoreStaffId().equals(staffId)) {
-                throw new AccessDeniedException("他スタッフの給与明細にはアクセスできません。");
+                throw new AccessDeniedException("アクセス権限のない給与データです。");
             }
+        }
+    }
+
+    private PayrollDto fetchPayrollHeaderOrDeny(Long payrollId) {
+        try {
+            PayrollDto header = payrollService.getPayrollHeader(payrollId);
+            if (header == null) {
+                throw new AccessDeniedException("アクセス権限のない給与データです。");
+            }
+            return header;
+        } catch (IllegalArgumentException ex) {
+            throw new AccessDeniedException("アクセス権限のない給与データです。");
         }
     }
 }

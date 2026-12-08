@@ -572,7 +572,8 @@ public class PayrollService {
      * 給与台帳 Excel エクスポート
      */
     public byte[] exportPayrollToExcel(Long storeId, String targetYearMonth) throws IOException {
-        List<PayrollDto> payrolls = getPayrollsByStoreAndMonth(storeId, targetYearMonth);
-        return PayrollExcelExporter.exportToExcel(targetYearMonth, payrolls);
+        String canonicalYearMonth = PayrollExcelExporter.parseAndValidateYearMonth(targetYearMonth);
+        List<PayrollDto> payrolls = getPayrollsByStoreAndMonth(storeId, canonicalYearMonth);
+        return PayrollExcelExporter.exportToExcel(canonicalYearMonth, payrolls);
     }
 }

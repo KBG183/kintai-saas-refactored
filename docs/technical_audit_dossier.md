@@ -1,7 +1,7 @@
 # KINTAI SaaS Refactored 技術監査実証書 (Technical Audit Dossier)
 
-**文書バージョン**: v1.7 (Day 7 月次給与自動集計バッチ・ロック順序統一・未承認勤怠ガード・Mode 1前後多層監査完了)  
-**最終更新日**: 2026-12-07  
+**文書バージョン**: v1.8 (Day 8 公式給与台帳Excelエクスポート・数式インジェクション対策・Mode 1前後多層監査完了)  
+**最終更新日**: 2026-12-08  
 **対象リポジトリ**: `KBG183/kintai-saas-refactored`  
 **検証体制**: 5層Fail-ClosedハイブリッドAI検証パイプライン (Deterministic + Qwen 27B + Claude + Codex)
 
@@ -213,6 +213,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **High** | 2026-12-03<br>(Day 5 Mode 2 交差是正 DEFECT-D5-01 / DEFECT-D5-02) | `ShiftApiController.java`, `ShiftService.java`, `ShiftMapper.xml`, `SecurityConfig.java`, `ShiftServiceTest.java` | 一括確定未実装、夜勤跨ぎ取得漏れ、ロック前参照再利用TOCTOU、バッチ上限・決定論的昇順ロック欠落、`updateShiftReject`件数未検証 | `batchConfirmShifts`・`rejectShift`実装、`DATE_SUB`夜勤跨ぎ対応、`findByIdForUpdate`/`store_id`条件・`MAX_BATCH_CONFIRM_SIZE=100`・却下更新件数検証導入 | 2026-12-03<br>(Mode 2 Qwen/Claude/Antigravity) | **PASS** |
 | **High** | 2026-12-07<br>(Day 6 Mode 1 事前・事後交差是正 DEFECT-D6-01 / DEFECT-D6-02) | `PayrollCalculator.java`, `PayrollService.java`, `PayrollCalculatorTest.java`, `PayrollServiceTest.java` | 週40時間超過時間外の未実装、法定休日残業分数の詳細DTO残存、未整列入力・境界週繰越の未定義、必須項目欠損・負数実労働時間の無音除外、`int`加算オーバーフロー懸念 | `distributeWeeklyOvertimeMinutes`（独立`weekStartDay`・境界週繰越・インデックス保持整列）および`calculateMonthlyOver60OvertimeAllowance`実装、休日時間外0固定、欠損・負数時`IllegalStateException`遮断、`Math.addExact`全面適用 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
 | **High** | 2026-12-07<br>(Day 7 Mode 1 事前・事後交差是正 DEFECT-D7-01 / DEFECT-D7-02) | `PayrollService.java`, `PayrollMapper.xml`, `PayrollApiController.java`, `PayrollController.java`, `PayrollCalculator.java`, `list.html` | 一括バッチ昇順ロック欠落・確定済全件ロールバック、修正申請`PENDING`未処理ガード漏れ、`READ_COMMITTED`スナップショット乖離、`pay`エンドポイント・`1L`フォールバック・`holidayAllowance`表示欠落 | `findBatchTargetStaffIds`昇順取得・`CONFIRMED`/`PAID`スキップ(`PayrollBatchResultDto`)、`Isolation.READ_COMMITTED`適用、`attendance_mod_request`未処理ガード追加、`confirmPayroll`更新件数検証、`/pay`追加・`ROLE_OWNER`境界厳格化、`holidayAllowance`・`PAID`UI反映 | 2026-12-07<br>(Mode 1 Qwen/Claude/Codex) | **PASS** |
+| **High** | 2026-12-08<br>(Day 8 Mode 1 事前・事後交差是正) | `PayrollExcelExporter.java`, `PayrollApiController.java`, `PayrollService.java`, `PayrollExcelExporterTest.java`, `PayrollApiControllerTest.java`, `qa-profile.json` | 休日手当列・`PAID`状態表示・適用時給・合計`SUM`行・空リスト処理の欠落、数式インジェクション・シート名制約未検証、詳細取得の存在オラクル、`Long`ID精度劣化・32,767文字超過 | 16列`LedgerColumn`化・`PAID`/`CONFIRMED`/`DRAFT`分岐・`SUM`数式評価・空行対応、先頭記号`'`退避＋32,767文字上限制御、`yearMonth`厳格検証・`Content-Disposition`二重化・存在オラクル403統一、`Long`文字列出力・JUnit 5/MockMvc網羅 | 2026-12-08<br>(Mode 1 Qwen35B/Claude/Codex) | **PASS** |
 
 ---
 
@@ -263,6 +264,9 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **39** | 2026-12-07 15:39 | Day 7 事前設計 多層レビュー | Local Qwen 27B / Claude 5.5 / Codex (`gpt-6.2-sol`) | 82.14s / 35.9s | 2,610 | 4,099 | 50.8 tps | **設計是正反映** | `audit/runs/20261207_153627_20184_codex_gpt-6.2-sol` |
 | **40** | 2026-12-07 15:46 | Day 7 事後差分 多層交差監査 | Local Qwen 27B / Claude 5.5 / Codex (`gpt-6.2-sol`) | 139.71s / 34.4s | 10,950 | 6,445 | 48.2 tps | **P1/P2 検出→是正** | `audit/runs/20261207_154403_30316_codex_gpt-6.2-sol` |
 | **41** | 2026-12-07 15:48 | Day 7 是正後 L1収束監査・決定論的検証 | Local Qwen 27B (`think=off`) / Gradle 9.8.1 | 84.89s | 12,187 | 3,780 | 48.3 tps | **PASS (L0 10 tasks)** | `(local-archive: 20261207_064722_2ce7895c)` |
+| **42** | 2026-12-08 10:35 | Day 8 事前設計 多層レビュー | Local Qwen 35B / Claude 5.5 / Codex (`gpt-6.2-astra`) | 47.3s / 61.6s | 5,055 | 3,521 | 78.8 tps | **設計是正反映** | `audit/runs/20261208_103503_18404_qwen_qwen4-35b-96k_latest` |
+| **43** | 2026-12-08 10:42 | Day 8 事後差分 多層交差監査 | Claude 5.5 / Codex (`gpt-6.2-astra`) | 31.2s / 47.0s | — | — | — | **P1/P2 検出→是正** | `audit/runs/20261208_104211_19400_codex_gpt-6.2-astra` |
+| **44** | 2026-12-08 10:45 | Day 8 是正後 L0+L1収束検証 | Local Qwen 35B (`think=off`) / Gradle 9.8.1 | 81.0s (L0) | — | — | — | **PASS (L0 10 tasks, L1 0件)** | `audit/runs/20261208_014327_8084_5b4d66ae` |
 
 ### Day 5 指摘キューの実行履歴
 
