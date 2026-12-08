@@ -60,7 +60,10 @@ param(
     [switch]$PrintBundleHashOnly = $false,
 
     [Parameter(Mandatory = $false)]
-    [switch]$SkipBuild = $false
+    [switch]$SkipBuild = $false,
+
+    [Parameter(Mandatory = $false)]
+    [string]$BaseRef = "origin/main"
 )
 
 if ($PSBoundParameters.ContainsKey('ProfilePath')) {
@@ -138,5 +141,76 @@ if ($PrintBundleHashOnly) {
     }
 }
 
+$pipelineStartUtc = [DateTime]::UtcNow.AddSeconds(-2)
 & $coreScript @coreParams
-exit $LASTEXITCODE
+$coreExit = $LASTEXITCODE
+
+# DEFECT-INFRA-05: Non-blocking advisory triage (diff_new vs legacy vs unknown)
+try {
+    $runsRoot = Join-Path $repoRoot 'audit\runs'
+    if (Test-Path -LiteralPath $runsRoot -PathType Container) {
+        $latestRun = Get-ChildItem -LiteralPath $runsRoot -Directory |
+            Where-Object { $_.Name -notlike '*_lab_benchmark' -and $_.LastWriteTimeUtc -ge $pipelineStartUtc } |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1
+        if ($latestRun) {
+            $diffSet = @{}
+            Push-Location -LiteralPath $repoRoot
+            try {
+                foreach ($p in @(git diff --name-only 2>$null)) { if (-not [string]::IsNullOrWhiteSpace($p)) { $diffSet[($p -replace '\\', '/').Trim()] = $true } }
+                foreach ($p in @(git diff --cached --name-only 2>$null)) { if (-not [string]::IsNullOrWhiteSpace($p)) { $diffSet[($p -replace '\\', '/').Trim()] = $true } }
+                $mergeBase = (git merge-base $BaseRef HEAD 2>$null | Select-Object -First 1)
+                if (-not [string]::IsNullOrWhiteSpace($mergeBase)) {
+                    foreach ($p in @(git diff --name-only "$mergeBase..HEAD" 2>$null)) { if (-not [string]::IsNullOrWhiteSpace($p)) { $diffSet[($p -replace '\\', '/').Trim()] = $true } }
+                }
+            } finally {
+                Pop-Location
+            }
+            $triaged = @()
+            foreach ($fname in @('l4_confirmed_findings.json', 'l4_advisory_findings.json', 'l1_advisory_findings.json')) {
+                $fpath = Join-Path $latestRun.FullName $fname
+                if (Test-Path -LiteralPath $fpath -PathType Leaf) {
+                    $parsed = [System.IO.File]::ReadAllText($fpath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+                    if ($parsed -and $parsed.findings) {
+                        foreach ($item in $parsed.findings) {
+                            $normFile = if ($item.file) { (("$($item.file)" -replace '\\', '/').Trim() -replace '^\./', '') } else { "" }
+                            $triageClass = if ([string]::IsNullOrWhiteSpace($normFile)) {
+                                'unknown'
+                            } elseif ($diffSet.ContainsKey($normFile)) {
+                                'diff_new'
+                            } elseif (Test-Path -LiteralPath (Join-Path $repoRoot $normFile) -PathType Leaf) {
+                                'legacy'
+                            } else {
+                                'unknown'
+                            }
+                            $triaged += [ordered]@{
+                                source   = $fname
+                                file     = $normFile
+                                line     = $item.line
+                                severity = $item.severity
+                                triage   = $triageClass
+                            }
+                        }
+                    }
+                }
+            }
+            $triageOut = [ordered]@{
+                schema_version = '1.0'
+                base_ref       = $BaseRef
+                diff_files     = @($diffSet.Keys | Sort-Object)
+                counts         = [ordered]@{
+                    diff_new = @($triaged | Where-Object { $_.triage -eq 'diff_new' }).Count
+                    legacy   = @($triaged | Where-Object { $_.triage -eq 'legacy' }).Count
+                    unknown  = @($triaged | Where-Object { $_.triage -eq 'unknown' }).Count
+                }
+                findings       = @($triaged)
+            } | ConvertTo-Json -Depth 5
+            $triagePath = Join-Path $latestRun.FullName 'l4_triage_advisory.json'
+            [System.IO.File]::WriteAllText($triagePath, $triageOut, (New-Object System.Text.UTF8Encoding($false)))
+        }
+    }
+} catch {
+    Write-Warning "[DEFECT-INFRA-05] Advisory triage skipped: $($_.Exception.Message)"
+}
+
+exit $coreExit

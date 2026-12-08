@@ -33,7 +33,7 @@
 - [x] **DEFECT-INFRA-02**: `build.gradle` / `tools/scripts/verify_sanitization.ps1` - Zero-Korean・サニタイズ検証範囲の `tools/`・`.github/`・`qa-profile.json` 拡張および字母分解Unicode網羅（サイレントパス遮断）。
 - [x] **DEFECT-INFRA-03**: `tools/scripts/run_kintai_pipeline.ps1` - 純粋 `git diff` 送信による呼び出し元トランザクション・ロック順序文脈の断絶防止（関連サービス文脈拡張機構の導入）。
 - [x] **DEFECT-INFRA-04**: `tools/scripts/run_kintai_pipeline.ps1` - `Start-Job` 並行実行時の監査領収書（ログ）書き込み競合・上書き防止およびプロファイル/エンジンハッシュ入りキャッシュ分離。
-- [ ] **DEFECT-INFRA-05**: `tools/scripts/run_kintai_pipeline.ps1` - 当日スプリント新規差分欠陥とレガシー・将来バックログ欠陥の自動トリアージ分類（開発者疲弊・過度なビルド遮断の防止）。
+- [x] **DEFECT-INFRA-05**: `tools/scripts/run_kintai_pipeline.ps1` - 当日スプリント新規差分欠陥とレガシー・将来バックログ欠陥の自動トリアージ分類（開発者疲弊・過度なビルド遮断の防止）。
 - [x] **DEFECT-INFRA-06**: `tools/scripts/run_kintai_pipeline.ps1` / `qa_profile_loader.ps1` - AI外部API／リモートGPU障害・タイムアウト時におけるFail-Closedゲートおよびタイムアウト・自動ThinkLevel昇格ポリシーの明示。
 - [x] **DEFECT-INFRA-07**: `tools/scripts/call_ai.ps1` / `call_claude.ps1` - Anthropic Claude 出力トークン上限超過（`CLAUDE_RESPONSE_TRUNCATED`）防止（`max_tokens=16384` 標準化および `HERMES-CONTRACT-v2` JSON契約統一）。
 
