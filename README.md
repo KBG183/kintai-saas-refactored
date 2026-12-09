@@ -36,6 +36,16 @@ flowchart LR
 | **Phase 2**<br>SRS Triad Auditor | [KBG183/Hybrid-srs-triad-auditor](https://github.com/KBG183/Hybrid-srs-triad-auditor)<br>![Completed](https://img.shields.io/badge/Status-Completed-gray) | **多層AI交差検証・SRS逆工学・マスターDiff分析**<br>・Codex, Claude, Qwen 27B, C#静的リンターによる多層監査網<br>・Phase 1コードからSRSを逆生成し、全17要件のギャップおよび境界条件の欠陥を摘発 |
 | **Phase 3**<br>★ **現在地** | **[KBG183/kintai-saas-refactored](https://github.com/KBG183/kintai-saas-refactored)**<br>![Current Repository](https://img.shields.io/badge/Status-Completed%20(Current%20Repo)-brightgreen) | **欠陥是正・アーキテクチャ再設計・5層AI自動検証（本リポジトリ）**<br>・労基法37条 6段階法定割増エンジン再設計（`BigDecimal`・50銭端数処理厳格化）<br>・シフト確定時の悲観的ロック（`SELECT ... FOR UPDATE`）同時実行制御<br>・GitHub Actions CI + 自社GPU Qwen 35B + Cloud AI Fail-Closed 統合ゲート |
 
+### Phase 1 vs Phase 3 リファクタリング比較 (Before / After)
+
+| 観点 | Phase 1 (`kintai-management` / 初期実装) | Phase 3 (`kintai-saas-refactored` / 現在地) |
+|---|---|---|
+| **労基法第37条・給与計算** | 基本割増中心の初期実装。休日35%/60%・分割勤務・月中時給変更時の月60h超加算などで境界漏れ | **6段階法定割増**（所定・時間外・深夜・深夜残業・法定休日・休日深夜）に対応。`BigDecimal` + `HALF_UP`（50銭端数処理）、日次グルーピング分割勤務・週40h超・月60h超のクロノロジカル算出を実装 |
+| **並行制御・データ整合性** | ロック前参照や状態判定競合（TOCTOU）のリスク、未退勤ゴースト打刻による締め処理停滞 | `store_staff` 先行ロック + `SELECT ... FOR UPDATE` の階層型悲観的ロック、CAS更新、16時間上限付き強制締め・未処理勤怠ガードを実装 |
+| **認可・マルチテナント境界** | `/api/**` のCSRF保護除外、店舗ID `1L` ハードコードフォールバックや店舗境界検証の不足 | `@AuthenticationPrincipal` によるセッション所属店舗・本人照合（HTTP 403遮断）、`CookieCsrfTokenRepository`（`X-XSRF-TOKEN`）を全面適用 |
+| **業務ワークフロー・監査証跡** | 修正承認と確定済給与の連動・帳簿不変性ガードが部分的 | 修正承認後の `DRAFT` 給与自動再計算（`afterCommit`）、`CONFIRMED`/`PAID` 期間の修正・打刻遮断、数式インジェクション対策済16列Excel台帳出力 |
+| **品質保証・静的ゲート** | 98件のJUnit結合テストによる機能担保中心 | **ArchUnit**（`double`/`float`禁止・レイヤ分離）、MyBatis `${}` SQLi検知、Zero-Korean、GitHub Actions CI + **5層Fail-Closed AIパイプライン**を導入 |
+
 ---
 
 ## 📌 プロジェクト概要 (Project Overview)
@@ -60,8 +70,8 @@ flowchart LR
 
 | カテゴリ | 採用技術 | 選定理由・役割 |
 | :--- | :--- | :--- |
-| **Backend** | Java 17, Spring Boot 3.x / 4.x | 高い型安全性、堅牢なバックエンド構築 |
-| **ORM / Mapper**| MyBatis 3.x | 複雑な労働時間集計クエリおよび排他ロック（FOR UPDATE）の制御最適化 |
+| **Backend** | Java 17, Spring Boot 4.0.8 | 高い型安全性、堅牢なバックエンド構築 |
+| **ORM / Mapper**| MyBatis Spring Boot Starter 4.0.1 | 複雑な労働時間集計クエリおよび排他ロック（FOR UPDATE）の制御最適化 |
 | **Database** | MySQL 8.0 | トランザクション分離（InnoDB）、インデックス最適化 |
 | **Security** | Spring Security 6 | セッションベースのロール制御（管理者: `OWNER`, 従業員: `STAFF`） |
 | **Frontend** | Thymeleaf, Bootstrap 5.3 | サーバーサイドレンダリング、レスポンシブな店舗端末UI |
@@ -201,6 +211,7 @@ flowchart TD
   - `audit_labor_law_37.md`: 労働基準法第37条の6段階割増率および50銭端数処理の監査。
   - `audit_concurrency_lock.md`: 悲観的ロック（`SELECT ... FOR UPDATE`）およびデッドロック順序の監査。
   - `audit_idor_security.md`: Spring Security 6 RBAC認可およびテナント分離（IDOR防御）の監査。
+- **詳細監査実証書**: 欠陥是正履歴および実測メトリクスの詳細は [docs/technical_audit_dossier.md](docs/technical_audit_dossier.md) を参照してください。
 
 ---
 
@@ -226,9 +237,9 @@ export DB_PASSWORD="your_db_password"
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/kintai_db?useSSL=false&serverTimezone=Asia/Tokyo&characterEncoding=UTF-8
-    username: ${DB_USER}
-    password: ${DB_PASSWORD}
+    url: jdbc:mysql://localhost:3306/kintai_db?useSSL=false&serverTimezone=Asia/Tokyo&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+    username: ${SPRING_DATASOURCE_USERNAME:${DB_USER}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${DB_PASSWORD}}
 ```
 
 ### 3. ビルドおよび品質検証

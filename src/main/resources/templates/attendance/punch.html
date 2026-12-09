@@ -24,6 +24,12 @@
                         </div>
                     </div>
 
+                    <!-- 現在の勤務状態バッジ -->
+                    <div class="mb-3" id="attendanceStatusArea">
+                        <span class="badge bg-secondary fs-6 px-3 py-2" id="statusBadge">状態確認中...</span>
+                        <span class="text-muted ms-2 small" id="statusTimeText"></span>
+                    </div>
+
                     <!-- 4大打刻ボタングループ -->
                     <div class="d-grid gap-3 d-sm-flex justify-content-sm-center">
                         <button type="button" class="btn btn-primary btn-lg px-4 py-3 fw-bold" id="btnClockIn">
@@ -109,49 +115,145 @@
             const todayStr = new Date().toISOString().substring(0, 10);
             document.getElementById('modWorkDate').value = todayStr;
 
-            // 2. 打刻送信関数
-            function sendPunch(punchType) {
-                const staffId = document.getElementById('selectStaff').value;
+            const btnClockIn = document.getElementById('btnClockIn');
+            const btnBreakStart = document.getElementById('btnBreakStart');
+            const btnBreakEnd = document.getElementById('btnBreakEnd');
+            const btnClockOut = document.getElementById('btnClockOut');
+            const statusBadge = document.getElementById('statusBadge');
+            const statusTimeText = document.getElementById('statusTimeText');
+            const selectStaff = document.getElementById('selectStaff');
+
+            function formatHm(dtStr) {
+                if (!dtStr || typeof dtStr !== 'string') return '';
+                const idx = dtStr.indexOf('T');
+                if (idx !== -1 && dtStr.length >= idx + 6) {
+                    return dtStr.substring(idx + 1, idx + 6);
+                }
+                const sp = dtStr.indexOf(' ');
+                if (sp !== -1 && dtStr.length >= sp + 6) {
+                    return dtStr.substring(sp + 1, sp + 6);
+                }
+                return '';
+            }
+
+            function applyAttendanceState(att) {
+                const status = att && att.attendanceStatus ? att.attendanceStatus : null;
+                if (status === 'WORKING') {
+                    statusBadge.className = 'badge bg-success fs-6 px-3 py-2';
+                    statusBadge.textContent = '勤務中';
+                    const inHm = formatHm(att.clockInAt);
+                    statusTimeText.textContent = inHm ? `出勤: ${inHm}` : '';
+                    btnClockIn.disabled = true;
+                    btnBreakStart.disabled = false;
+                    btnBreakEnd.disabled = true;
+                    btnClockOut.disabled = false;
+                } else if (status === 'ON_BREAK') {
+                    statusBadge.className = 'badge bg-warning text-dark fs-6 px-3 py-2';
+                    statusBadge.textContent = '休憩中';
+                    const inHm = formatHm(att.clockInAt);
+                    const brHm = formatHm(att.breakStartAt);
+                    statusTimeText.textContent = [
+                        inHm ? `出勤: ${inHm}` : '',
+                        brHm ? `休憩開始: ${brHm}` : ''
+                    ].filter(Boolean).join(' / ');
+                    btnClockIn.disabled = true;
+                    btnBreakStart.disabled = true;
+                    btnBreakEnd.disabled = false;
+                    btnClockOut.disabled = false;
+                } else if (status === 'COMPLETED') {
+                    statusBadge.className = 'badge bg-primary fs-6 px-3 py-2';
+                    statusBadge.textContent = '退勤済み';
+                    const inHm = formatHm(att.clockInAt);
+                    const outHm = formatHm(att.clockOutAt);
+                    statusTimeText.textContent = (inHm && outHm) ? `出勤: ${inHm} ~ 退勤: ${outHm}` : '';
+                    btnClockIn.disabled = false;
+                    btnBreakStart.disabled = true;
+                    btnBreakEnd.disabled = true;
+                    btnClockOut.disabled = true;
+                } else {
+                    statusBadge.className = 'badge bg-secondary fs-6 px-3 py-2';
+                    statusBadge.textContent = '未出勤';
+                    statusTimeText.textContent = '';
+                    btnClockIn.disabled = false;
+                    btnBreakStart.disabled = true;
+                    btnBreakEnd.disabled = true;
+                    btnClockOut.disabled = true;
+                }
+            }
+
+            function showAlert(isSuccess, message) {
                 const alertArea = document.getElementById('punchAlertArea');
                 alertArea.innerHTML = '';
+                const div = document.createElement('div');
+                div.className = `alert ${isSuccess ? 'alert-success' : 'alert-danger'} alert-dismissible fade show`;
+                div.setAttribute('role', 'alert');
+                const icon = document.createElement('i');
+                icon.className = `fa-solid ${isSuccess ? 'fa-circle-check' : 'fa-triangle-exclamation'} me-2`;
+                const span = document.createElement('span');
+                span.textContent = message;
+                const closeBtn = document.createElement('button');
+                closeBtn.type = 'button';
+                closeBtn.className = 'btn-close';
+                closeBtn.setAttribute('data-bs-dismiss', 'alert');
+                closeBtn.setAttribute('aria-label', '閉じる');
+                div.appendChild(icon);
+                div.appendChild(span);
+                div.appendChild(closeBtn);
+                alertArea.appendChild(div);
+            }
+
+            function loadActiveStatus() {
+                const staffId = selectStaff.value;
+                fetch(`/api/attendance/active?storeStaffId=${encodeURIComponent(staffId)}`)
+                    .then(res => res.json())
+                    .then(data => {
+                        applyAttendanceState(data && data.success ? data.data : null);
+                    })
+                    .catch(() => {
+                        applyAttendanceState(null);
+                    });
+            }
+
+            selectStaff.addEventListener('change', loadActiveStatus);
+            loadActiveStatus();
+
+            // 2. 打刻送信関数
+            function sendPunch(punchType) {
+                const staffId = selectStaff.value;
+                document.getElementById('punchAlertArea').innerHTML = '';
+                btnClockIn.disabled = true;
+                btnBreakStart.disabled = true;
+                btnBreakEnd.disabled = true;
+                btnClockOut.disabled = true;
 
                 fetch('/api/attendance/punch', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        storeStaffId: parseInt(staffId),
+                        storeStaffId: parseInt(staffId, 10),
                         punchType: punchType
                     })
                 })
                 .then(res => res.json())
                 .then(data => {
                     if (data.success) {
-                        alertArea.innerHTML = `
-                            <div class="alert alert-success alert-dismissible fade show" role="alert">
-                                <i class="fa-solid fa-circle-check me-2"></i>${data.message || '打刻が完了しました。'}
-                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="閉じる"></button>
-                            </div>`;
+                        applyAttendanceState(data.data);
+                        showAlert(true, data.message || '打刻が完了しました。');
                     } else {
-                        alertArea.innerHTML = `
-                            <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                                <i class="fa-solid fa-triangle-exclamation me-2"></i>エラー: ${data.message}
-                                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="閉じる"></button>
-                            </div>`;
+                        loadActiveStatus();
+                        showAlert(false, 'エラー: ' + (data.message || '打刻に失敗しました。'));
                     }
                 })
                 .catch(err => {
-                    alertArea.innerHTML = `
-                        <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            <i class="fa-solid fa-triangle-exclamation me-2"></i>通信エラー: ${err}
-                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="閉じる"></button>
-                        </div>`;
+                    loadActiveStatus();
+                    showAlert(false, '通信エラー: ' + err);
                 });
             }
 
-            document.getElementById('btnClockIn').addEventListener('click', () => sendPunch('CLOCK_IN'));
-            document.getElementById('btnBreakStart').addEventListener('click', () => sendPunch('BREAK_START'));
-            document.getElementById('btnBreakEnd').addEventListener('click', () => sendPunch('BREAK_END'));
-            document.getElementById('btnClockOut').addEventListener('click', () => sendPunch('CLOCK_OUT'));
+            btnClockIn.addEventListener('click', () => sendPunch('CLOCK_IN'));
+            btnBreakStart.addEventListener('click', () => sendPunch('BREAK_START'));
+            btnBreakEnd.addEventListener('click', () => sendPunch('BREAK_END'));
+            btnClockOut.addEventListener('click', () => sendPunch('CLOCK_OUT'));
 
             // 3. 勤怠修正申請
             document.getElementById('btnSubmitModRequest').addEventListener('click', function () {
