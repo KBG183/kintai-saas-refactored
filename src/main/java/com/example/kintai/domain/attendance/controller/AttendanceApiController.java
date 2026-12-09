@@ -152,6 +152,7 @@ public class AttendanceApiController {
     /**
      * 未退勤勤怠の管理者強制締め API（店長・オーナー用）
      */
+    @PreAuthorize("hasRole('OWNER')")
     @PostMapping("/{attendanceId}/force-close")
     public ResponseEntity<ApiResponse<AttendanceDto>> forceCloseAttendance(
             @PathVariable("attendanceId") Long attendanceId,

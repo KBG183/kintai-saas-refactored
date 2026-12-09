@@ -333,6 +333,20 @@
         LIMIT 1
     </select>
 
+    <select id="findContractHistoriesForStaffInPeriod" resultType="com.example.kintai.domain.payroll.dto.StaffContractHistoryDto">
+        SELECT
+            effective_from,
+            effective_to,
+            hourly_wage,
+            daily_transport_fee,
+            monthly_transport_limit
+        FROM store_staff_contract_history
+        WHERE store_staff_id = #{storeStaffId}
+          AND effective_from &lt;= #{endDate}
+          AND (effective_to IS NULL OR effective_to &gt; #{startDate})
+        ORDER BY effective_from DESC
+    </select>
+
     <select id="lockStoreStaffForUpdate" resultType="java.lang.Long">
         SELECT store_staff_id
         FROM store_staff

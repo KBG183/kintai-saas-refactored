@@ -178,7 +178,7 @@ public class ShiftService {
         return items.size();
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void rejectShift(Long shiftId, String ownerMemo, Long callerStoreId) {
         validateOwnerMemo(ownerMemo);
         lockShiftForProcessing(shiftId, callerStoreId);

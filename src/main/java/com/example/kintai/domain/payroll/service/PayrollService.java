@@ -233,9 +233,10 @@ public class PayrollService {
             }
         }
 
-        // 通勤手当上限額（1回の精算あたりの上限）の取得
+        // 通勤手当上限額（1回の精算あたりの上限）および契約履歴一括取得
         Integer transportLimitVal = payrollMapper.findTransportLimitForStaffOnDate(staffId, endDate);
         int transportLimit = (transportLimitVal != null) ? transportLimitVal : 15000;
+        List<StaffContractHistoryDto> contractHistories = payrollMapper.findContractHistoriesForStaffInPeriod(staffId, startDate, endDate);
 
         int totalWorkMinutes = 0;
         int totalNightMinutes = 0;
@@ -254,7 +255,11 @@ public class PayrollService {
 
         for (AttendanceDto att : attendances) {
             LocalDate workDate = att.getWorkDate();
-            Integer hourlyWageVal = payrollMapper.findHourlyWageForStaffOnDate(staffId, workDate);
+            boolean useBatchContracts = contractHistories != null && !contractHistories.isEmpty();
+            StaffContractHistoryDto contract = useBatchContracts ? resolveContractOnDate(contractHistories, workDate) : null;
+            Integer hourlyWageVal = useBatchContracts
+                    ? (contract != null ? contract.getHourlyWage() : null)
+                    : payrollMapper.findHourlyWageForStaffOnDate(staffId, workDate);
             if (hourlyWageVal == null || hourlyWageVal <= 0) {
                 throw new IllegalStateException("勤務日 (" + workDate + ") に有効な契約時給データが存在しません。");
             }
@@ -282,7 +287,9 @@ public class PayrollService {
             int transportAmount = 0;
             if (!workedDates.contains(workDate)) {
                 workedDates.add(workDate);
-                Integer dailyTransportVal = payrollMapper.findDailyTransportFeeForStaffOnDate(staffId, workDate);
+                Integer dailyTransportVal = useBatchContracts
+                        ? (contract != null ? contract.getDailyTransportFee() : null)
+                        : payrollMapper.findDailyTransportFeeForStaffOnDate(staffId, workDate);
                 int dailyTransport = (dailyTransportVal != null) ? dailyTransportVal : 0;
                 int remainingLimit = Math.max(0, transportLimit - totalTransportAllowance);
                 transportAmount = Math.min(dailyTransport, remainingLimit);
@@ -551,6 +558,17 @@ public class PayrollService {
         response.setSummary(summary);
 
         DateTimeFormatter timeFormatter = DateTimeFormatter.ofPattern("HH:mm");
+        List<Long> attendanceIds = details.stream()
+                .map(PayrollDailyDetailDto::getAttendanceId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, AttendanceDto> attendanceById = new HashMap<>();
+        if (!attendanceIds.isEmpty()) {
+            for (AttendanceDto att : attendanceMapper.findByIds(attendanceIds)) {
+                attendanceById.put(att.getAttendanceId(), att);
+            }
+        }
         List<PayrollDetailResponseDto.DailyAttendanceDetail> dailyList = new ArrayList<>();
 
         for (PayrollDailyDetailDto d : details) {
@@ -568,7 +586,7 @@ public class PayrollService {
             daily.setTransportAmount(d.getTransportAmount());
 
             // 元勤怠データから打刻時刻情報を補完
-            AttendanceDto originalAtt = attendanceMapper.findById(d.getAttendanceId());
+            AttendanceDto originalAtt = attendanceById.get(d.getAttendanceId());
             if (originalAtt != null) {
                 daily.setClockInAt(originalAtt.getClockInAt() != null ? originalAtt.getClockInAt().format(timeFormatter) : "-");
                 daily.setClockOutAt(originalAtt.getClockOutAt() != null ? originalAtt.getClockOutAt().format(timeFormatter) : "-");
@@ -582,6 +600,17 @@ public class PayrollService {
 
         response.setDailyAttendances(dailyList);
         return response;
+    }
+
+    private static StaffContractHistoryDto resolveContractOnDate(
+            List<StaffContractHistoryDto> contractHistories, LocalDate workDate) {
+        for (StaffContractHistoryDto h : contractHistories) {
+            if (!h.getEffectiveFrom().isAfter(workDate)
+                    && (h.getEffectiveTo() == null || h.getEffectiveTo().isAfter(workDate))) {
+                return h;
+            }
+        }
+        return null;
     }
 
     /**

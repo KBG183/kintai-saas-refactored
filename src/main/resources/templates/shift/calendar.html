@@ -224,8 +224,8 @@
             document.getElementById('btnSubmitShiftConfirm')?.addEventListener('click', function () {
                 const shiftId = document.getElementById('confShiftId').value;
                 const payload = {
-                    confirmedStartTime: document.getElementById('confStartTime').value + ':00',
-                    confirmedEndTime: document.getElementById('confEndTime').value + ':00',
+                    confirmedStartTime: document.getElementById('confStartTime').value,
+                    confirmedEndTime: document.getElementById('confEndTime').value,
                     plannedBreakMinutes: Number(document.getElementById('confBreakMinutes').value)
                 };
 

@@ -2,6 +2,7 @@ package com.example.kintai.domain.payroll.mapper;
 
 import com.example.kintai.domain.payroll.dto.PayrollDailyDetailDto;
 import com.example.kintai.domain.payroll.dto.PayrollDto;
+import com.example.kintai.domain.payroll.dto.StaffContractHistoryDto;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -72,6 +73,12 @@ public interface PayrollMapper {
     Integer findDailyTransportFeeForStaffOnDate(
             @Param("storeStaffId") Long storeStaffId,
             @Param("date") LocalDate date
+    );
+
+    List<StaffContractHistoryDto> findContractHistoriesForStaffInPeriod(
+            @Param("storeStaffId") Long storeStaffId,
+            @Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate
     );
 
     // 排他制御: 同時更新防止のための悲観的ロック (SELECT ... FOR UPDATE)

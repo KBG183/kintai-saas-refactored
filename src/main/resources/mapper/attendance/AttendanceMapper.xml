@@ -51,6 +51,31 @@
         WHERE attendance_id = #{attendanceId}
     </select>
 
+    <select id="findByIds" resultType="com.example.kintai.domain.attendance.dto.AttendanceDto">
+        SELECT
+            attendance_id,
+            store_id,
+            store_staff_id,
+            shift_id,
+            work_date,
+            clock_in_at,
+            clock_out_at,
+            break_start_at,
+            break_end_at,
+            total_break_minutes,
+            net_work_minutes,
+            night_work_minutes,
+            overtime_minutes,
+            clock_in_method,
+            is_statutory_holiday,
+            attendance_status
+        FROM attendance
+        WHERE attendance_id IN
+        <foreach collection="attendanceIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </select>
+
     <insert id="insertAttendance" useGeneratedKeys="true" keyProperty="attendanceId">
         INSERT INTO attendance (
             store_id,

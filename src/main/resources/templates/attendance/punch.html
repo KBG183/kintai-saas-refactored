@@ -14,16 +14,6 @@
                     <h5 class="text-muted mb-2" id="currentDateText">2026年10月30日 (金)</h5>
                     <h1 class="display-3 fw-bold text-primary mb-3" id="currentTimeText">00:00:00</h1>
 
-                    <div class="row justify-content-center mb-4">
-                        <div class="col-md-6">
-                            <label class="form-label fw-bold">打刻スタッフ選択 (テスト用)</label>
-                            <select class="form-select form-select-lg text-center" id="selectStaff">
-                                <option value="1" selected>佐藤 花子 (Staff ID: 1)</option>
-                                <option value="2">鈴木 一郎 (Staff ID: 2)</option>
-                            </select>
-                        </div>
-                    </div>
-
                     <!-- 現在の勤務状態バッジ -->
                     <div class="mb-3" id="attendanceStatusArea">
                         <span class="badge bg-secondary fs-6 px-3 py-2" id="statusBadge">状態確認中...</span>
@@ -121,7 +111,6 @@
             const btnClockOut = document.getElementById('btnClockOut');
             const statusBadge = document.getElementById('statusBadge');
             const statusTimeText = document.getElementById('statusTimeText');
-            const selectStaff = document.getElementById('selectStaff');
 
             function formatHm(dtStr) {
                 if (!dtStr || typeof dtStr !== 'string') return '';
@@ -203,8 +192,7 @@
             }
 
             function loadActiveStatus() {
-                const staffId = selectStaff.value;
-                fetch(`/api/attendance/active?storeStaffId=${encodeURIComponent(staffId)}`)
+                fetch('/api/attendance/active')
                     .then(res => res.json())
                     .then(data => {
                         applyAttendanceState(data && data.success ? data.data : null);
@@ -214,12 +202,10 @@
                     });
             }
 
-            selectStaff.addEventListener('change', loadActiveStatus);
             loadActiveStatus();
 
             // 2. 打刻送信関数
             function sendPunch(punchType) {
-                const staffId = selectStaff.value;
                 document.getElementById('punchAlertArea').innerHTML = '';
                 btnClockIn.disabled = true;
                 btnBreakStart.disabled = true;
@@ -230,7 +216,6 @@
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        storeStaffId: parseInt(staffId, 10),
                         punchType: punchType
                     })
                 })
@@ -257,7 +242,6 @@
 
             // 3. 勤怠修正申請
             document.getElementById('btnSubmitModRequest').addEventListener('click', function () {
-                const staffId = document.getElementById('selectStaff').value;
                 const workDate = document.getElementById('modWorkDate').value;
                 const clockIn = document.getElementById('modClockIn').value;
                 const clockOut = document.getElementById('modClockOut').value;
@@ -270,7 +254,6 @@
                 }
 
                 const payload = {
-                    storeStaffId: parseInt(staffId),
                     workDate: workDate,
                     requestedClockInAt: `${workDate}T${clockIn}:00`,
                     requestedClockOutAt: `${workDate}T${clockOut}:00`,

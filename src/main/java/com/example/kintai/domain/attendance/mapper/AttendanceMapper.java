@@ -18,6 +18,8 @@ public interface AttendanceMapper {
 
     AttendanceDto findById(@Param("attendanceId") Long attendanceId);
 
+    List<AttendanceDto> findByIds(@Param("attendanceIds") List<Long> attendanceIds);
+
     int insertAttendance(AttendanceDto attendance);
 
     int updateAttendance(AttendanceDto attendance);
