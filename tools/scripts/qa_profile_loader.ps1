@@ -482,3 +482,41 @@ function Resolve-AutoThinkLevel {
     return [pscustomobject]@{ Level = "off"; Reason = "low_risk_default" }
 }
 
+function Resolve-QwenModelName {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$ConfiguredModel = "",
+
+        [Parameter(Mandatory = $false)]
+        [string]$EndpointUrl = ""
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($ConfiguredModel) -and ($ConfiguredModel.Trim() -ne "auto")) {
+        return $ConfiguredModel.Trim()
+    }
+
+    $engineRoot = if (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_ROOT)) {
+        $env:QUALITY_ENGINE_ROOT
+    } else {
+        Join-Path $env:USERPROFILE ".gemini\quality-engine"
+    }
+    $commonPath = Join-Path $engineRoot "engine_common.ps1"
+    if (-not (Get-Command -Name "Resolve-OllamaQwenModel" -ErrorAction SilentlyContinue)) {
+        if (-not (Test-Path -LiteralPath $commonPath -PathType Leaf)) {
+            throw "SHARED_ENGINE_COMMON_NOT_FOUND: $commonPath"
+        }
+        . $commonPath
+    }
+
+    $probeUrl = if (-not [string]::IsNullOrWhiteSpace($EndpointUrl)) {
+        $EndpointUrl
+    } elseif (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_OLLAMA_URL)) {
+        $env:QUALITY_ENGINE_OLLAMA_URL
+    } else {
+        "http://localhost:11434/api/chat"
+    }
+
+    return (Resolve-OllamaQwenModel -EndpointUrl $probeUrl)
+}
+

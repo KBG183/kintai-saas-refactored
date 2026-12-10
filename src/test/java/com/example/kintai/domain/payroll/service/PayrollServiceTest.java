@@ -6,6 +6,7 @@ import com.example.kintai.domain.payroll.dto.PayrollBatchResultDto;
 import com.example.kintai.domain.payroll.dto.PayrollDailyDetailDto;
 import com.example.kintai.domain.payroll.dto.PayrollDetailResponseDto;
 import com.example.kintai.domain.payroll.dto.PayrollDto;
+import com.example.kintai.domain.payroll.dto.StaffContractHistoryDto;
 import com.example.kintai.domain.payroll.mapper.PayrollMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -19,6 +20,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -60,6 +62,33 @@ class PayrollServiceTest {
         att.setNightWorkMinutes(0);
         att.setOvertimeMinutes(0);
         return att;
+    }
+
+    @Test
+    void appliesContractWageOnEachSideOfMidPeriodChange() {
+        LocalDate changeDate = LocalDate.of(2026, 11, 18);
+        LocalDate priorDate = changeDate.minusDays(1);
+        var previous = new StaffContractHistoryDto();
+        previous.setEffectiveFrom(START);
+        previous.setEffectiveTo(changeDate);
+        previous.setHourlyWage(1100);
+        var current = new StaffContractHistoryDto();
+        current.setEffectiveFrom(changeDate);
+        current.setHourlyWage(1500);
+        when(payrollMapper.findContractHistoriesForStaffInPeriod(STAFF_ID, START, END))
+                .thenReturn(List.of(current, previous));
+        when(attendanceMapper.findCompletedAttendancesForStaffAndPeriod(STAFF_ID, START, END))
+                .thenReturn(List.of(attendance(priorDate, 120), attendance(changeDate, 180)));
+
+        var payroll = service.calculatePayrollForStaff(STORE_ID, STAFF_ID, YEAR_MONTH, START, END);
+
+        var details = ArgumentCaptor.forClass(PayrollDailyDetailDto.class);
+        verify(payrollMapper, times(2)).insertPayrollDailyDetail(details.capture());
+        assertThat(details.getAllValues()).extracting(PayrollDailyDetailDto::getWorkDate,
+                PayrollDailyDetailDto::getAppliedHourlyWage, PayrollDailyDetailDto::getBasePay)
+                .containsExactly(tuple(priorDate, 1100, 2200), tuple(changeDate, 1500, 4500));
+        assertThat(payroll.getGrossPay()).isEqualTo(6700);
+        assertThat(payroll.getAppliedHourlyWage()).isNull();
     }
 
     private PayrollDto calculate(AttendanceDto att) {

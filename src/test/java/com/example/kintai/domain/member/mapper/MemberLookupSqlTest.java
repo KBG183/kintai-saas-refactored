@@ -1,0 +1,37 @@
+package com.example.kintai.domain.member.mapper;
+
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.ParameterMapping;
+import org.apache.ibatis.session.Configuration;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.core.io.ClassPathResource;
+import java.util.Map;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class MemberLookupSqlTest {
+    private static final Configuration configuration = new Configuration();
+
+    @BeforeAll
+    static void parseMapper() throws Exception {
+        var resource = new ClassPathResource("mapper/member/MemberMapper.xml");
+        try (var stream = resource.getInputStream()) {
+            new XMLMapperBuilder(stream, configuration, resource.getPath(), configuration.getSqlFragments()).parse();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"findStoreStaffIdByMemberId,member_id", "findStaffStoreInfoByMemberId,member_id",
+            "findStoreIdByOwnerMemberId,owner_id"})
+    void principalLookupBindsMemberAndScopesStaffToActiveEmployment(String lookup, String column) {
+        var mapped = configuration.getMappedStatement(MemberMapper.class.getName() + "." + lookup);
+        var sql = mapped.getBoundSql(Map.of("memberId", 12L));
+        String expected = "WHERE " + column + " = ?";
+        if (column.equals("member_id")) {
+            expected += " AND employment_status = 'ACTIVE'";
+        }
+        assertThat(sql.getSql().replaceAll("\\s+", " ").trim()).endsWith(expected + " LIMIT 1");
+        assertThat(sql.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly("memberId");
+    }
+}

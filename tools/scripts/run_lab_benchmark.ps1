@@ -26,6 +26,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $projectRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 . (Join-Path $scriptDir "qa_profile_loader.ps1")
 $qaProfile = Get-QaProfile -ProjectRoot $projectRoot -ProfilePath $ProfilePath
+$resolvedQwenModel = Resolve-QwenModelName -ConfiguredModel "$($qaProfile.models.qwen_model)"
 
 $auditScript = Join-Path $env:USERPROFILE ".gemini\scripts\audit_with_hermes.ps1"
 if (-not (Test-Path -LiteralPath $auditScript)) {
@@ -72,7 +73,7 @@ foreach ($c in $cases) {
         TargetFile           = $fAbs
         OutputDir            = $caseDir
         OutputFile           = $caseMd
-        Model                = "$($qaProfile.models.qwen_model)"
+        Model                = $resolvedQwenModel
         ThinkLevel           = $ThinkLevel
         NumPredict           = 2048
         AutoCtx              = $true
@@ -135,7 +136,7 @@ $avgSec = [math]::Round($totalSec / $cases.Count, 2)
 
 $summary = [ordered]@{
     timestamp      = $ts
-    model          = "$($qaProfile.models.qwen_model)"
+    model          = $resolvedQwenModel
     think_level    = $ThinkLevel
     use_json_format = ($UseJsonFormat -and $ThinkLevel -eq "off")
     tp             = $tp

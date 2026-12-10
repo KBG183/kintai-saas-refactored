@@ -107,11 +107,11 @@
     ]
   },
   "models": {
-    "qwen_model": "qwen4-35b-96k:latest",
+    "qwen_model": "auto",
     "claude_model": "claude-sonnet-5-5",
     "codex_default_model": "gpt-6.2-sol",
     "codex_high_risk_model": "gpt-6.2-astra",
-    "num_ctx": 32768
+    "num_ctx": 131072
   },
   "local_tuning": {
     "auto_ctx": true,

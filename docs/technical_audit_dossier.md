@@ -289,6 +289,28 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | **所要時間** | **29.92s** | 平均 `3.74s / 件` |
 | **入出力トークン** | **13,470 / 799** | 入力合計 `13,470`, 出力合計 `799` |
 
+### Day 11 JUnit 5 回帰テストと LAB 実測結果
+
+`src/test/java/` に追加した15クラスの検証範囲を示す。パッケージ名は共通の接頭辞 `com.example.kintai.` を省略した。追加クラスはすべてコンパイルされ、JUnit 5 を含む決定論的ビルドを通過した。監査履歴、日韓文書の整合性、MyBatis SQL の安全性、PowerShell ゲート、サニタイズおよび Zero-Korean の各検証も通過した。
+
+| 対象 | 追加テスト（パッケージ・クラス） | 主な検証項目 |
+|---|---|---|
+| 認証・画面遷移 | `config.SpaCsrfTest`、`global.security.LoginIdentityTest`、`domain.home.NavigationTest` | CSRF トークンのヘッダー優先とフォーム処理、無効アカウント、権限・所属店舗に応じた画面遷移 |
+| 会員 | `domain.member.MemberEndpointsTest`、`domain.member.mapper.MemberLookupSqlTest` | 一覧・詳細でのパスワード除外、該当会員がいない場合の応答、検索条件のバインドと在籍条件 |
+| 勤怠 | `domain.attendance.mapper.ModificationListSqlTest`、`domain.attendance.service.ModificationDecisionTest`、`domain.attendance.util.AttendanceIntervalTest` | 状態絞り込み時の店舗条件、決裁理由の境界値、条件付き更新失敗時の副作用防止、深夜帯と休憩の重複 |
+| 給与 | `domain.payroll.controller.PayrollOwnerOperationsTest`、`domain.payroll.service.PayrollPaymentRaceTest`、`domain.payroll.util.PayrollBoundaryTest` | 店舗別の確定・支払権限、ロック待機中の削除・所属変更・二重支払、締め期間の両端、割増単価と金額のオーバーフロー |
+| シフト | `domain.shift.controller.ShiftCalendarAccessTest`、`domain.shift.service.ShiftBoundaryTest` | 店舗別のカレンダー参照、日をまたぐ勤務の休憩閾値、ロック後の所属変更時の却下防止 |
+| 共通処理 | `global.common.TimeUtilsTest`、`global.exception.GlobalExceptionHandlerTest` | 24時間を超える時間表示、年をまたぐ終了日、例外応答での内部情報の非開示と HTTP ステータスの保持 |
+
+`qa-profile.json` に `"qwen_model": "auto"` と `"num_ctx": 131072` を設定した。`tools/scripts/qa_profile_loader.ps1` の `Resolve-QwenModelName` が実行時にモデル名を解決する。両測定では `qwen4-unbound-128k:latest` を使用した。`think=low` の結果は、AutoCtx の処理を単一パイプラインに統合し、NumPredict の下限を修正した後の実測値である。
+
+| 設定 | TP | FN | FP | TN | 検出率 (Recall) | 誤検出率 (FP Rate) | 合計時間 | 平均時間 / 件 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `think=off` | 4 | 0 | 2 | 2 | 100% | 50% | 39.54s | 4.94s |
+| `think=low` | 4 | 0 | 0 | 4 | 100% | 0% | 150.97s | 18.87s |
+
+固定8件（`LAB-01`～`LAB-08`）のうち、既知欠陥4件は両設定で全件検出した。正常4件のうち、`think=off` で誤検出したのは休日割増の `LAB-04` とロック順序の `LAB-06` である。`think=low` では両件とも正常と判定した。測定記録は [think=off](../audit/runs/20261210_140724_lab_benchmark/lab_summary.json) および [think=low](../audit/runs/20261210_142234_lab_benchmark/lab_summary.json) に収録した。
+
 ### Day 5 指摘キューの実行履歴
 
 `audit/finding_queue.json` の Day 5 の `source_run_id` は6件（指摘14件）。実行時の判定は個別の `audit/runs/<run_id>/receipt.json` に基づく。表35の L1 PASS と、最も新しいキュー起点実行（14:42 JST）の L1 FAIL を記録する。

@@ -51,7 +51,9 @@ if (Test-Path -LiteralPath $profileLoader) {
     . $profileLoader
     $qaProfile = Get-QaProfile -ProjectRoot $projectRoot -ProfilePath $ProfilePath
     if (-not $PSBoundParameters.ContainsKey('Model') -and $qaProfile.models.qwen_model) {
-        $Model = "$($qaProfile.models.qwen_model)"
+        $Model = Resolve-QwenModelName -ConfiguredModel "$($qaProfile.models.qwen_model)"
+    } elseif ($Model -eq 'auto') {
+        $Model = Resolve-QwenModelName -ConfiguredModel "auto"
     }
 }
 $l1NumPredict = if ($qaProfile -and $qaProfile.local_tuning -and $qaProfile.local_tuning.l1_num_predict) { [int]$qaProfile.local_tuning.l1_num_predict } else { 2048 }
@@ -211,20 +213,21 @@ foreach ($roleKey in $roleAssignments.Keys) {
 
     $passStart = Get-Date
     try {
-        $hermesArgs = @(
-            "-ExecutionPolicy", "Bypass", "-File", $auditScript,
-            "-TargetFile", $bundleFile,
-            "-OutputDir", $roleBundleDir,
-            "-OutputFile", $roleOutputFile,
-            "-SystemPromptOverride", $rolePrompt,
-            "-ThinkLevel", $ThinkLevel,
-            "-AutoCtx",
-            "-NumPredict", $l1NumPredict
-        )
-        if (-not [string]::IsNullOrWhiteSpace($Model)) { $hermesArgs += @("-Model", $Model) }
-        & powershell @hermesArgs
-        
+        $hermesParams = @{
+            TargetFile           = $bundleFile
+            OutputDir            = $roleBundleDir
+            OutputFile           = $roleOutputFile
+            SystemPromptOverride = $rolePrompt
+            ThinkLevel           = $ThinkLevel
+            AutoCtx              = $true
+            NumPredict           = $l1NumPredict
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Model)) { $hermesParams["Model"] = $Model }
+        $oldEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $auditScript @hermesParams
         $hermesExit = $LASTEXITCODE
+        $ErrorActionPreference = $oldEap
         if ($hermesExit -ne 0) {
             $errMsg = "$($roleInfo.Name) execution returned non-zero exit code: $hermesExit"
             Write-Host "  [FAIL] $errMsg" -ForegroundColor Red
