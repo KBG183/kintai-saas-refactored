@@ -270,6 +270,49 @@ try {
             Test-StagedPatch $patch $allowKorean
         }
     }
+
+    # Verify relative markdown links in tracked docs point to non-ignored tracked/untracked files
+    $trackedList = $utf8.GetString((Invoke-RepoGit @('ls-files', '-z', '--cached', '--others', '--exclude-standard', '--')))
+    $trackedSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $trackedList.Split([char]0)) {
+        if ($item) { [void]$trackedSet.Add($item.Replace('\', '/')) }
+    }
+    foreach ($relative in $names.Split([char]0)) {
+        if (!$relative -or ($relative -notmatch '(?i)\.md$') -or ([IO.Path]::GetFileName($relative) -clike '*_KO.md')) { continue }
+        $mdText = $null
+        if ($Mode -eq 'Full') {
+            $mdPath = [IO.Path]::Combine($projectRoot, $relative)
+            if ([IO.File]::Exists($mdPath)) {
+                $dec = Get-DecodedContent ([IO.File]::ReadAllBytes($mdPath))
+                if ($null -ne $dec) { $mdText = $dec.Text }
+            }
+        } else {
+            $blob = Invoke-RepoGit @('cat-file', 'blob', ":$relative")
+            $dec = Get-DecodedContent $blob
+            if ($null -ne $dec) { $mdText = $dec.Text }
+        }
+        if ([string]::IsNullOrEmpty($mdText)) { continue }
+        $mdDir = [IO.Path]::GetDirectoryName([IO.Path]::Combine($projectRoot, $relative))
+        $matches = [regex]::Matches($mdText, '\[[^\]]+\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
+        foreach ($m in $matches) {
+            $rawTarget = $m.Groups[1].Value
+            if ($rawTarget -match '^(?i)(https?://|mailto:|file://|#)') { continue }
+            $pathOnly = ($rawTarget -split '#')[0]
+            if ([string]::IsNullOrWhiteSpace($pathOnly)) { continue }
+            $resolvedFull = [IO.Path]::GetFullPath([IO.Path]::Combine($mdDir, $pathOnly))
+            if (-not $resolvedFull.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) -and ($resolvedFull -ine $projectRoot)) {
+                $script:violations++
+                [Console]::Error.WriteLine(("Broken/escaped link in {0}: {1}" -f $relative, $rawTarget))
+                continue
+            }
+            $repoRel = $resolvedFull.Substring($projectRoot.Length).TrimStart('\', '/').Replace('\', '/')
+            if ($repoRel -and (-not $trackedSet.Contains($repoRel)) -and (-not [IO.Directory]::Exists($resolvedFull))) {
+                $script:violations++
+                [Console]::Error.WriteLine(("Missing or gitignored link target in {0}: {1}" -f $relative, $rawTarget))
+            }
+        }
+    }
+
     if ($script:violations -gt 0) { $status = 'FAIL' }
     else { $status = 'PASS' }
 }

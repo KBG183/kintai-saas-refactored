@@ -309,7 +309,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | `think=off` | 4 | 0 | 2 | 2 | 100% | 50% | 39.54s | 4.94s |
 | `think=low` | 4 | 0 | 0 | 4 | 100% | 0% | 150.97s | 18.87s |
 
-固定8件（`LAB-01`～`LAB-08`）のうち、既知欠陥4件は両設定で全件検出した。正常4件のうち、`think=off` で誤検出したのは休日割増の `LAB-04` とロック順序の `LAB-06` である。`think=low` では両件とも正常と判定した。測定記録は [think=off](../audit/runs/20261210_140724_lab_benchmark/lab_summary.json) および [think=low](../audit/runs/20261210_142234_lab_benchmark/lab_summary.json) に収録した。
+固定8件（`LAB-01`～`LAB-08`）のうち、既知欠陥4件は両設定で全件検出した。正常4件のうち、`think=off` で誤検出したのは休日割増の `LAB-04` とロック順序の `LAB-06` である。`think=low` では両件とも正常と判定した。測定記録はローカル検証ログ（`audit/runs/20261210_140724_lab_benchmark/lab_summary.json` および `audit/runs/20261210_142234_lab_benchmark/lab_summary.json`、`.gitignore` 対象）に収録した。
 
 ### Day 5 指摘キューの実行履歴
 
