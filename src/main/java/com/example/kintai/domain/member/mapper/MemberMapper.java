@@ -20,9 +20,11 @@ public interface MemberMapper {
     MemberDto findByEmail(@Param("email") String email);
 
     /**
-     * 会員全件取得
+     * 店舗所属会員取得
      */
-    List<MemberDto> findAll();
+    List<MemberDto> findByStore(@Param("storeId") Long storeId);
+
+    MemberDto findByStoreAndId(@Param("storeId") Long storeId, @Param("memberId") Long memberId);
 
     /**
      * 会員IDに紐づく店舗スタッフID（store_staff_id）取得

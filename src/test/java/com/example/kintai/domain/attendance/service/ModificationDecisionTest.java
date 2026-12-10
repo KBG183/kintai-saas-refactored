@@ -34,6 +34,7 @@ class ModificationDecisionTest {
         request.setWorkDate(date);
         when(members.findStoreIdByOwnerMemberId(9L)).thenReturn(2L);
         when(attendance.findModRequestById(4L)).thenReturn(request);
+        when(attendance.findModRequestByIdForUpdate(4L)).thenReturn(request);
     }
 
     @ParameterizedTest
@@ -57,7 +58,7 @@ class ModificationDecisionTest {
         record.setStoreStaffId(3L);
         record.setStoreId(7L);
         record.setWorkDate(date);
-        when(attendance.findById(11L)).thenReturn(record);
+        when(attendance.findByIdForUpdate(11L)).thenReturn(record);
         when(attendance.updateModRequestReview(eq(4L), eq("APPROVED"), eq(9L), isNull(), any())).thenReturn(1);
 
         assertThatThrownBy(() -> review("APPROVE", null)).isInstanceOf(IllegalStateException.class)
@@ -75,7 +76,7 @@ class ModificationDecisionTest {
                 .hasMessageContaining("給与が確定");
         var order = inOrder(attendance);
         order.verify(attendance).lockStoreStaffForUpdate(3L);
-        order.verify(attendance).findModRequestById(4L);
+        order.verify(attendance).findModRequestByIdForUpdate(4L);
         order.verify(attendance).isPayrollConfirmedForDate(3L, date);
         verify(attendance, never()).updateModRequestReview(any(), any(), any(), any(), any());
         verifyNoInteractions(payroll);

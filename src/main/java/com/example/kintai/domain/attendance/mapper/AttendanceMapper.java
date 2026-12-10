@@ -18,6 +18,8 @@ public interface AttendanceMapper {
 
     AttendanceDto findById(@Param("attendanceId") Long attendanceId);
 
+    AttendanceDto findByIdForUpdate(@Param("attendanceId") Long attendanceId);
+
     List<AttendanceDto> findByIds(@Param("attendanceIds") List<Long> attendanceIds);
 
     int insertAttendance(AttendanceDto attendance);
@@ -76,13 +78,14 @@ public interface AttendanceMapper {
 
     int countPendingModRequests(
             @Param("storeStaffId") Long storeStaffId,
-            @Param("workDate") LocalDate workDate,
-            @Param("attendanceId") Long attendanceId
+            @Param("workDate") LocalDate workDate
     );
 
     Long findMemberIdByStaffId(@Param("storeStaffId") Long storeStaffId);
 
     AttendanceModResponseDto findModRequestById(@Param("modRequestId") Long modRequestId);
+
+    AttendanceModResponseDto findModRequestByIdForUpdate(@Param("modRequestId") Long modRequestId);
 
     List<AttendanceBreakDto> findModBreaksByRequestId(
             @Param("modRequestId") Long modRequestId,

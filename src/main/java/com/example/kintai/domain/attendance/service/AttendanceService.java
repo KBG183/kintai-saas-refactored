@@ -264,7 +264,7 @@ public class AttendanceService {
         if (attendanceMapper.isPayrollConfirmedForDate(storeStaffId, workDate)) {
             throw new IllegalStateException("指定された勤務日 (" + workDate + ") は既に給与が確定されているため、修正申請できません。");
         }
-        if (attendanceMapper.countPendingModRequests(storeStaffId, workDate, requestDto.getAttendanceId()) > 0) {
+        if (attendanceMapper.countPendingModRequests(storeStaffId, workDate) > 0) {
             throw new IllegalStateException("対象勤務については既に未処理の修正申請が存在します。");
         }
 
@@ -413,7 +413,7 @@ public class AttendanceService {
         attendanceMapper.lockStoreStaffForUpdate(req.getStoreStaffId());
 
         // DEFECT-D3-01: ロック獲得後に最新エンティティを再取得しTOCTOU競合を完全遮断
-        req = attendanceMapper.findModRequestById(modRequestId);
+        req = attendanceMapper.findModRequestByIdForUpdate(modRequestId);
         if (req == null) {
             throw new IllegalArgumentException("存在しない修正申請です。(ID: " + modRequestId + ")");
         }
@@ -493,7 +493,7 @@ public class AttendanceService {
 
         if (req.getAttendanceId() != null) {
             // 既存勤怠の更新
-            AttendanceDto att = attendanceMapper.findById(req.getAttendanceId());
+            AttendanceDto att = attendanceMapper.findByIdForUpdate(req.getAttendanceId());
             if (att == null) {
                 throw new IllegalStateException("修正対象の勤怠レコードが見つかりません。(ID: " + req.getAttendanceId() + ")");
             }
@@ -557,7 +557,7 @@ public class AttendanceService {
     /**
      * 未退勤・未処理勤怠の管理者強制締めAPI (ADV-001 / F-CLAUDE-003 デッドロック完全排除: store_staff 先行ロック保証)
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AttendanceDto forceCloseAttendance(Long attendanceId, Long reviewerId, String adminReason) {
         return forceCloseAttendance(attendanceId, reviewerId, adminReason, null);
     }
@@ -565,7 +565,7 @@ public class AttendanceService {
     /**
      * 未退勤・未処理勤怠の管理者強制締めAPI（時刻指定オーバーロード）
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public AttendanceDto forceCloseAttendance(Long attendanceId, Long reviewerId, String adminReason, LocalDateTime forcedClockOutAt) {
         if (adminReason == null || adminReason.isBlank()) {
             throw new IllegalArgumentException("強制締めの管理理由は必須です。");
@@ -580,7 +580,7 @@ public class AttendanceService {
         attendanceMapper.lockStoreStaffForUpdate(preCheck.getStoreStaffId());
 
         // 3. ロック獲得後に最新エンティティを再取得
-        AttendanceDto att = attendanceMapper.findById(attendanceId);
+        AttendanceDto att = attendanceMapper.findByIdForUpdate(attendanceId);
         if (att == null) {
             throw new IllegalArgumentException("存在しない勤怠データです。(ID: " + attendanceId + ")");
         }

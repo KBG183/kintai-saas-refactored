@@ -57,6 +57,7 @@ if (Test-Path -LiteralPath $profileLoader) {
     }
 }
 $l1NumPredict = if ($qaProfile -and $qaProfile.local_tuning -and $qaProfile.local_tuning.l1_num_predict) { [int]$qaProfile.local_tuning.l1_num_predict } else { 2048 }
+$profileNumCtx = if ($qaProfile -and $qaProfile.models -and $qaProfile.models.num_ctx) { [int]$qaProfile.models.num_ctx } else { 32768 }
 $contractText = ""
 if ($qaProfile -and $qaProfile.output_contract_prompt) {
     $cAbs = Resolve-SafeRepoPath -ProjectRoot $projectRoot -RelativePath "$($qaProfile.output_contract_prompt)" -MustExist
@@ -85,7 +86,7 @@ if ($Files -and $Files.Count -gt 0) {
         if (Test-Path $p) { $targetFiles += (Resolve-Path $p).Path }
     }
 } elseif ($All) {
-    $targetFiles = @(Get-ChildItem -Path (Join-Path $projectRoot "src") -Recurse -File | 
+    $targetFiles = @(Get-ChildItem -Path (Join-Path $projectRoot "src\main") -Recurse -File | 
         Where-Object { $_.FullName -match '\.(java|xml|sql)$' } | 
         Select-Object -ExpandProperty FullName)
 } else {
@@ -220,6 +221,7 @@ foreach ($roleKey in $roleAssignments.Keys) {
             SystemPromptOverride = $rolePrompt
             ThinkLevel           = $ThinkLevel
             AutoCtx              = $true
+            NumCtx               = $profileNumCtx
             NumPredict           = $l1NumPredict
         }
         if (-not [string]::IsNullOrWhiteSpace($Model)) { $hermesParams["Model"] = $Model }

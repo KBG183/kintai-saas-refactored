@@ -29,7 +29,7 @@
         LIMIT 1
     </select>
 
-    <select id="findById" resultType="com.example.kintai.domain.attendance.dto.AttendanceDto">
+    <sql id="attendanceById">
         SELECT
             attendance_id,
             store_id,
@@ -49,6 +49,15 @@
             attendance_status
         FROM attendance
         WHERE attendance_id = #{attendanceId}
+    </sql>
+
+    <select id="findById" resultType="com.example.kintai.domain.attendance.dto.AttendanceDto">
+        <include refid="attendanceById"/>
+    </select>
+
+    <select id="findByIdForUpdate" resultType="com.example.kintai.domain.attendance.dto.AttendanceDto" flushCache="true" useCache="false">
+        <include refid="attendanceById"/>
+        FOR UPDATE
     </select>
 
     <select id="findByIds" resultType="com.example.kintai.domain.attendance.dto.AttendanceDto">
@@ -334,15 +343,7 @@
         FROM attendance_mod_request
         WHERE store_staff_id = #{storeStaffId}
           AND approval_status = 'PENDING'
-        <choose>
-            <when test="attendanceId != null">
-                AND attendance_id = #{attendanceId}
-            </when>
-            <otherwise>
-                AND work_date = #{workDate}
-                AND attendance_id IS NULL
-            </otherwise>
-        </choose>
+          AND work_date = #{workDate}
     </select>
 
     <!-- 店舗スタッフIDに紐づく会員ID取得 -->
@@ -379,6 +380,15 @@
         JOIN member m ON ss.member_id = m.member_id
         LEFT JOIN member rm ON r.reviewer_id = rm.member_id
         WHERE r.mod_request_id = #{modRequestId}
+    </select>
+
+    <select id="findModRequestByIdForUpdate" resultType="com.example.kintai.domain.attendance.dto.AttendanceModResponseDto"
+            flushCache="true" useCache="false">
+        SELECT mod_request_id, attendance_id, store_id, store_staff_id, work_date, approval_status,
+               requested_clock_in_at, requested_clock_out_at, requested_break_minutes
+        FROM attendance_mod_request
+        WHERE mod_request_id = #{modRequestId}
+        FOR UPDATE
     </select>
 
     <!-- 修正申請の休憩区間一覧取得 -->

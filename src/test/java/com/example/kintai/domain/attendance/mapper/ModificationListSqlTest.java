@@ -22,6 +22,23 @@ class ModificationListSqlTest {
         }
     }
 
+    @org.junit.jupiter.api.Test
+    void pendingRequestsUseOneStaffDayKeyForBothAttendanceIdForms() {
+        var mapped = configuration.getMappedStatement(AttendanceMapper.class.getName() + ".countPendingModRequests");
+        var sql = mapped.getBoundSql(java.util.Map.of("storeStaffId", 11L, "workDate", java.time.LocalDate.of(2026, 3, 1)));
+        assertThat(sql.getSql().replaceAll("\\s+", " ").trim()).endsWith(
+                "WHERE store_staff_id = ? AND approval_status = 'PENDING' AND work_date = ?");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"findByIdForUpdate,attendanceId", "findModRequestByIdForUpdate,modRequestId"})
+    void lockingReadsBypassCachedRows(String query, String key) {
+        var mapped = configuration.getMappedStatement(AttendanceMapper.class.getName() + "." + query);
+        assertThat(mapped.isFlushCacheRequired()).isTrue();
+        assertThat(mapped.isUseCache()).isFalse();
+        assertThat(mapped.getBoundSql(java.util.Map.of(key, 11L)).getSql().trim()).endsWith("FOR UPDATE");
+    }
+
     @ParameterizedTest
     @CsvSource({"findModRequestsByStoreId,storeId,store_id,", "findModRequestsByStoreId,storeId,store_id,PENDING",
             "findModRequestsByStoreStaffId,storeStaffId,store_staff_id,''",

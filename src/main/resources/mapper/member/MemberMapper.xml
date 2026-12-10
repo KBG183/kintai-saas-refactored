@@ -36,20 +36,24 @@
         WHERE email = #{email}
     </select>
 
-    <!-- 会員全件一覧取得 -->
-    <select id="findAll" resultType="com.example.kintai.domain.member.dto.MemberDto">
-        SELECT
-            member_id,
-            email,
-            password,
-            name,
-            phone,
-            role,
-            is_active,
-            created_at,
-            updated_at
-        FROM member
-        ORDER BY member_id DESC
+    <sql id="storeMembers">
+        SELECT m.member_id, m.email, m.name, m.phone, m.role, m.is_active, m.created_at, m.updated_at
+        FROM member m
+        WHERE m.member_id IN (
+            SELECT owner_id FROM store WHERE store_id = #{storeId}
+            UNION ALL
+            SELECT member_id FROM store_staff WHERE store_id = #{storeId}
+        )
+    </sql>
+
+    <select id="findByStore" resultType="com.example.kintai.domain.member.dto.MemberDto">
+        <include refid="storeMembers"/>
+        ORDER BY m.member_id DESC
+    </select>
+
+    <select id="findByStoreAndId" resultType="com.example.kintai.domain.member.dto.MemberDto">
+        <include refid="storeMembers"/>
+        AND m.member_id = #{memberId}
     </select>
 
     <!-- 会員IDに紐づく有効な店舗スタッフID取得 -->

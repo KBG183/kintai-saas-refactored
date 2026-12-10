@@ -159,6 +159,7 @@ class AttendanceServiceTest {
     @DisplayName("他店舗の所有者は未処理および締め済みの勤怠を強制締めできない（IDOR防御）")
     void deniesForceCloseAcrossStores(String status) {
         when(attendance.findById(ATTENDANCE)).thenReturn(existing(status));
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(existing(status));
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE + 1);
 
         assertThrows(AccessDeniedException.class,
@@ -173,6 +174,7 @@ class AttendanceServiceTest {
     @DisplayName("所有店舗が登録されていない審査者は勤怠を強制締めできない")
     void deniesForceCloseWithoutOwnedStore() {
         when(attendance.findById(ATTENDANCE)).thenReturn(existing("WORKING"));
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(existing("WORKING"));
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(null);
 
         assertThrows(AccessDeniedException.class,
@@ -195,7 +197,8 @@ class AttendanceServiceTest {
         when(reviewed.getStoreId()).thenReturn(STORE);
         when(reviewed.getApprovalStatus()).thenReturn(finalStatus);
 
-        when(attendance.findModRequestById(REQUEST)).thenReturn(pending, reviewed);
+        when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(attendance.findModRequestByIdForUpdate(REQUEST)).thenReturn(reviewed);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         AttendanceModReviewDto decision = mock(AttendanceModReviewDto.class);
 
@@ -205,7 +208,7 @@ class AttendanceServiceTest {
         var order = inOrder(attendance);
         order.verify(attendance).findModRequestById(REQUEST);
         order.verify(attendance).lockStoreStaffForUpdate(STAFF);
-        order.verify(attendance).findModRequestById(REQUEST);
+        order.verify(attendance).findModRequestByIdForUpdate(REQUEST);
     }
 
     @ParameterizedTest
@@ -233,6 +236,7 @@ class AttendanceServiceTest {
     @DisplayName("給与確定済みの勤務日に対する管理者強制締めは遮断される (DEFECT-D3-06)")
     void rejectsForceCloseWhenPayrollConfirmed() {
         when(attendance.findById(ATTENDANCE)).thenReturn(existing("WORKING"));
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(existing("WORKING"));
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(true);
 
@@ -248,6 +252,7 @@ class AttendanceServiceTest {
         LocalDateTime clockIn = LocalDateTime.now().minusDays(2);
         record.setClockInAt(clockIn);
         when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(record);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
 
@@ -267,6 +272,7 @@ class AttendanceServiceTest {
         LocalDateTime forcedTime = clockIn.plusHours(5);
 
         when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(record);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
 
@@ -284,6 +290,7 @@ class AttendanceServiceTest {
         record.setClockInAt(clockIn);
 
         when(attendance.findById(ATTENDANCE)).thenReturn(record);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(record);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
 
         // 出勤時刻より前
@@ -347,12 +354,13 @@ class AttendanceServiceTest {
         when(pending.getRequestedClockOutAt()).thenReturn(LocalDate.now().atTime(18, 0));
 
         when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(attendance.findModRequestByIdForUpdate(REQUEST)).thenReturn(pending);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false, true);
 
         AttendanceDto att = existing("COMPLETED");
         att.setWorkDate(LocalDate.now());
-        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(att);
 
         AttendanceModReviewDto review = new AttendanceModReviewDto();
         review.setAction("APPROVE");
@@ -407,10 +415,11 @@ class AttendanceServiceTest {
         att.setClockInAt(workDate.atTime(9, 0));
 
         when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(attendance.findModRequestByIdForUpdate(REQUEST)).thenReturn(pending);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
         when(attendance.findModBreaksByRequestId(REQUEST, "REQUESTED")).thenReturn(java.util.Collections.emptyList());
-        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(att);
         when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
 
         AttendanceModReviewDto review = new AttendanceModReviewDto();
@@ -418,6 +427,10 @@ class AttendanceServiceTest {
 
         service.reviewModification(REQUEST, REVIEWER, review);
 
+        var order = inOrder(attendance);
+        order.verify(attendance).lockStoreStaffForUpdate(STAFF);
+        order.verify(attendance).findModRequestByIdForUpdate(REQUEST);
+        order.verify(attendance).findByIdForUpdate(ATTENDANCE);
         assertEquals(reqIn, att.getClockInAt());
         assertEquals(reqOut, att.getClockOutAt());
         verify(attendance).updateAttendance(att);
@@ -451,6 +464,7 @@ class AttendanceServiceTest {
         onBreakForClose.setBreakStartAt(com.example.kintai.global.common.TimeUtils.nowJst().minusSeconds(10));
         onBreakForClose.setTotalBreakMinutes(0);
         when(attendance.findById(ATTENDANCE)).thenReturn(onBreakForClose);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(onBreakForClose);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.isPayrollConfirmedForDate(eq(STAFF), any())).thenReturn(false);
 
@@ -481,11 +495,12 @@ class AttendanceServiceTest {
         att.setWorkDate(workDate);
 
         when(attendance.findModRequestById(REQUEST)).thenReturn(pending);
+        when(attendance.findModRequestByIdForUpdate(REQUEST)).thenReturn(pending);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.findMemberIdByStaffId(STAFF)).thenReturn(999L);
         when(attendance.isPayrollConfirmedForDate(STAFF, workDate)).thenReturn(false);
         when(attendance.findModBreaksByRequestId(REQUEST, "REQUESTED")).thenReturn(java.util.Collections.emptyList());
-        when(attendance.findById(ATTENDANCE)).thenReturn(att);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(att);
         when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
 
         AttendanceModReviewDto approve = new AttendanceModReviewDto();
@@ -512,6 +527,21 @@ class AttendanceServiceTest {
     }
 
     @Test
+    void forceCloseUsesAttendanceCompletedWhileWaitingForStaffLock() {
+        when(attendance.findById(ATTENDANCE)).thenReturn(existing("WORKING"));
+        var completed = existing("COMPLETED");
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(completed);
+        when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
+
+        assertSame(completed, service.forceCloseAttendance(ATTENDANCE, REVIEWER, "確認"));
+        var order = inOrder(attendance);
+        order.verify(attendance).findById(ATTENDANCE);
+        order.verify(attendance).lockStoreStaffForUpdate(STAFF);
+        order.verify(attendance).findByIdForUpdate(ATTENDANCE);
+        verify(attendance, never()).updateAttendance(any());
+    }
+
+    @Test
     @DisplayName("自己承認・競合二重承認・対象勤怠欠損・重複PENDING申請を遮断すること")
     void reviewAndRequestGuardAgainstSelfApprovalDoubleReviewAndDuplicates() {
         LocalDate workDate = LocalDate.of(2026, 12, 6);
@@ -523,8 +553,11 @@ class AttendanceServiceTest {
         dupReq.setWorkDate(workDate);
         dupReq.setRequestedClockInAt(workDate.atTime(9, 0));
         dupReq.setRequestedClockOutAt(workDate.atTime(18, 0));
-        when(attendance.countPendingModRequests(STAFF, workDate, null)).thenReturn(1);
+        when(attendance.countPendingModRequests(STAFF, workDate)).thenReturn(1);
         assertThrows(IllegalStateException.class, () -> service.requestModification(dupReq));
+        dupReq.setAttendanceId(ATTENDANCE);
+        assertThrows(IllegalStateException.class, () -> service.requestModification(dupReq));
+        verify(attendance, never()).insertModRequest(any());
 
         // 2. 自己承認の遮断
         AttendanceModResponseDto selfPending = new AttendanceModResponseDto();
@@ -536,6 +569,7 @@ class AttendanceServiceTest {
         selfPending.setRequestedClockInAt(workDate.atTime(9, 0));
         selfPending.setRequestedClockOutAt(workDate.atTime(18, 0));
         when(attendance.findModRequestById(REQUEST)).thenReturn(selfPending);
+        when(attendance.findModRequestByIdForUpdate(REQUEST)).thenReturn(selfPending);
         when(members.findStoreIdByOwnerMemberId(REVIEWER)).thenReturn(STORE);
         when(attendance.findMemberIdByStaffId(STAFF)).thenReturn(REVIEWER);
 
@@ -551,7 +585,7 @@ class AttendanceServiceTest {
         // 4. attendanceId指定ありでfindByIdがnullの場合の遮断
         selfPending.setAttendanceId(ATTENDANCE);
         when(attendance.updateModRequestReview(eq(REQUEST), eq("APPROVED"), eq(REVIEWER), isNull(), any())).thenReturn(1);
-        when(attendance.findById(ATTENDANCE)).thenReturn(null);
+        when(attendance.findByIdForUpdate(ATTENDANCE)).thenReturn(null);
         assertThrows(IllegalStateException.class, () -> service.reviewModification(REQUEST, REVIEWER, approve));
     }
 
@@ -569,7 +603,7 @@ class AttendanceServiceTest {
         req.setReason("打刻忘れ");
 
         when(attendance.isPayrollConfirmedForDate(STAFF, workDate)).thenReturn(false);
-        when(attendance.countPendingModRequests(STAFF, workDate, null)).thenReturn(0);
+        when(attendance.countPendingModRequests(STAFF, workDate)).thenReturn(0);
 
         service.requestModification(req);
 

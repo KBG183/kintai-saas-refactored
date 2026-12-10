@@ -22,6 +22,19 @@ class MemberLookupSqlTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"findByStore,ORDER BY m.member_id DESC", "findByStoreAndId,AND m.member_id = ?"})
+    void memberLookupScopesBothOwnerAndStaffToStore(String query, String suffix) {
+        var mapped = configuration.getMappedStatement(MemberMapper.class.getName() + "." + query);
+        var sql = mapped.getBoundSql(Map.of("storeId", 10L, "memberId", 7L));
+        assertThat(sql.getSql().replaceAll("\\s+", " ").trim()).endsWith(
+                "WHERE m.member_id IN ( SELECT owner_id FROM store WHERE store_id = ? UNION ALL "
+                        + "SELECT member_id FROM store_staff WHERE store_id = ? ) " + suffix);
+        var parameters = sql.getParameterMappings().stream().map(ParameterMapping::getProperty).toList();
+        assertThat(parameters).isEqualTo(query.equals("findByStore")
+                ? java.util.List.of("storeId", "storeId") : java.util.List.of("storeId", "storeId", "memberId"));
+    }
+
+    @ParameterizedTest
     @CsvSource({"findStoreStaffIdByMemberId,member_id", "findStaffStoreInfoByMemberId,member_id",
             "findStoreIdByOwnerMemberId,owner_id"})
     void principalLookupBindsMemberAndScopesStaffToActiveEmployment(String lookup, String column) {

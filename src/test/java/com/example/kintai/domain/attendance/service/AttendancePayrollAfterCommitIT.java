@@ -230,12 +230,13 @@ class AttendancePayrollAfterCommitIT {
         att.setAttendanceStatus("COMPLETED");
 
         when(attendanceMapper.findModRequestById(50L)).thenReturn(pending);
+        when(attendanceMapper.findModRequestByIdForUpdate(50L)).thenReturn(pending);
         when(memberMapper.findStoreIdByOwnerMemberId(30L)).thenReturn(21L);
         when(attendanceMapper.findMemberIdByStaffId(11L)).thenReturn(999L);
         when(attendanceMapper.isPayrollConfirmedForDate(11L, workDate)).thenReturn(false);
         when(attendanceMapper.updateModRequestReview(eq(50L), eq("APPROVED"), eq(30L), isNull(), any())).thenReturn(1);
         when(attendanceMapper.findModBreaksByRequestId(50L, "REQUESTED")).thenReturn(Collections.emptyList());
-        when(attendanceMapper.findById(41L)).thenReturn(att);
+        when(attendanceMapper.findByIdForUpdate(41L)).thenReturn(att);
         return att;
     }
 }
