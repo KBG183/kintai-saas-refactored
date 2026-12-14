@@ -41,10 +41,12 @@ class MemberLookupSqlTest {
         var mapped = configuration.getMappedStatement(MemberMapper.class.getName() + "." + lookup);
         var sql = mapped.getBoundSql(Map.of("memberId", 12L));
         String expected = "WHERE " + column + " = ?";
+        String orderColumn = column.equals("member_id") ? "store_staff_id" : "store_id";
         if (column.equals("member_id")) {
             expected += " AND employment_status = 'ACTIVE'";
         }
-        assertThat(sql.getSql().replaceAll("\\s+", " ").trim()).endsWith(expected + " LIMIT 1");
+        assertThat(sql.getSql().replaceAll("\\s+", " ").trim())
+                .endsWith(expected + " ORDER BY " + orderColumn + " ASC LIMIT 1");
         assertThat(sql.getParameterMappings()).extracting(ParameterMapping::getProperty).containsExactly("memberId");
     }
 }

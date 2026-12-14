@@ -302,7 +302,7 @@ Phase 3 初期形（`fc5120d`）において検出された全重大欠陥の是
 | シフト | `domain.shift.controller.ShiftCalendarAccessTest`、`domain.shift.service.ShiftBoundaryTest` | 店舗別のカレンダー参照、日をまたぐ勤務の休憩閾値、ロック後の所属変更時の却下防止 |
 | 共通処理 | `global.common.TimeUtilsTest`、`global.exception.GlobalExceptionHandlerTest` | 24時間を超える時間表示、年をまたぐ終了日、例外応答での内部情報の非開示と HTTP ステータスの保持 |
 
-`qa-profile.json` に `"qwen_model": "auto"` と `"num_ctx": 131072` を設定した。`tools/scripts/qa_profile_loader.ps1` の `Resolve-QwenModelName` が実行時にモデル名を解決する。両測定では `qwen4-unbound-128k:latest` を使用した。`think=low` の結果は、AutoCtx の処理を単一パイプラインに統合し、NumPredict の下限を修正した後の実測値である。
+`qa-profile.json` に `"qwen_model": "qwen4-35b-96k:latest"` と `"num_ctx": 131072` を設定した。`tools/scripts/qa_profile_loader.ps1` の `Resolve-QwenModelName` が実行時にモデル名を解決する。両測定では `qwen4-unbound-128k:latest` を使用した。`think=low` の結果は、AutoCtx の処理を単一パイプラインに統合し、NumPredict の下限を修正した後の実測値である。
 
 | 設定 | TP | FN | FP | TN | 検出率 (Recall) | 誤検出率 (FP Rate) | 合計時間 | 平均時間 / 件 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

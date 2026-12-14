@@ -63,7 +63,7 @@ $qwenModel = if ($null -ne $qaProfile.models.PSObject.Properties['qwen_model'] -
 } elseif (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_QWEN_MODEL)) {
     $env:QUALITY_ENGINE_QWEN_MODEL.Trim()
 } else {
-    "qwen3.8:27b"
+    "qwen4-35b-96k:latest"
 }
 $stage1NumPredict = 1024
 $useAutoCtx = $true
