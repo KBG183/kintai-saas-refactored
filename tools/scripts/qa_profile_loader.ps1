@@ -196,7 +196,13 @@ function Get-QaProfile {
     if ($null -eq $profile.PSObject.Properties['models'] -or $null -eq $profile.models) {
         throw "PROFILE_INVALID: Missing required 'models' section."
     }
-    foreach ($mField in @('qwen_model', 'claude_model', 'codex_default_model', 'codex_high_risk_model')) {
+    if ($null -ne $profile.models.PSObject.Properties['qwen_model']) {
+        $qm = "$($profile.models.qwen_model)".Trim()
+        if ([string]::IsNullOrWhiteSpace($qm) -or $qm.ToLowerInvariant() -eq 'auto') {
+            throw "PROFILE_INVALID_MODELS: models.qwen_model cannot be empty or 'auto'; omit it to inherit the engine default."
+        }
+    }
+    foreach ($mField in @('claude_model', 'codex_default_model', 'codex_high_risk_model')) {
         if ($null -eq $profile.models.PSObject.Properties[$mField] -or [string]::IsNullOrWhiteSpace("$($profile.models.$mField)")) {
             throw "PROFILE_INVALID_MODELS: models.$mField must be a non-empty string."
         }

@@ -59,9 +59,11 @@ if (-not $PSBoundParameters.ContainsKey('MaxBatchChars') -and $null -ne $qaProfi
 }
 $spotCheckPercent = if ($null -ne $qaProfile.funnel.PSObject.Properties['spot_check_percent']) { [int]$qaProfile.funnel.spot_check_percent } else { 10 }
 $qwenModel = if ($null -ne $qaProfile.models.PSObject.Properties['qwen_model'] -and -not [string]::IsNullOrWhiteSpace("$($qaProfile.models.qwen_model)")) {
-    "$($qaProfile.models.qwen_model)"
+    "$($qaProfile.models.qwen_model)".Trim()
+} elseif (-not [string]::IsNullOrWhiteSpace($env:QUALITY_ENGINE_QWEN_MODEL)) {
+    $env:QUALITY_ENGINE_QWEN_MODEL.Trim()
 } else {
-    ""
+    "qwen3.8:27b"
 }
 $stage1NumPredict = 1024
 $useAutoCtx = $true
